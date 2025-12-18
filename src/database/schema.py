@@ -1,0 +1,143 @@
+"""
+DynamoDB table schema definitions.
+"""
+
+from typing import Dict, Any
+
+
+class TableSchema:
+    """DynamoDB table schema definitions."""
+    
+    @staticmethod
+    def get_damage_table_schema(table_name: str) -> Dict[str, Any]:
+        """
+        Get schema for road damage metrics table.
+        
+        Args:
+            table_name: Table name
+            
+        Returns:
+            DynamoDB table schema
+        """
+        return {
+            'TableName': table_name,
+            'KeySchema': [
+                {
+                    'AttributeName': 'hex_id',
+                    'KeyType': 'HASH'  # Partition key
+                }
+            ],
+            'AttributeDefinitions': [
+                {
+                    'AttributeName': 'hex_id',
+                    'AttributeType': 'S'
+                }
+            ],
+            'BillingMode': 'PAY_PER_REQUEST',  # On-demand billing
+            'Tags': [
+                {
+                    'Key': 'Type',
+                    'Value': 'RoadDamage'
+                }
+            ]
+        }
+    
+    @staticmethod
+    def get_congestion_table_schema(table_name: str) -> Dict[str, Any]:
+        """
+        Get schema for road congestion metrics table.
+        
+        Args:
+            table_name: Table name
+            
+        Returns:
+            DynamoDB table schema
+        """
+        return {
+            'TableName': table_name,
+            'KeySchema': [
+                {
+                    'AttributeName': 'hex_id',
+                    'KeyType': 'HASH'  # Partition key
+                }
+            ],
+            'AttributeDefinitions': [
+                {
+                    'AttributeName': 'hex_id',
+                    'AttributeType': 'S'
+                }
+            ],
+            'BillingMode': 'PAY_PER_REQUEST',
+            'Tags': [
+                {
+                    'Key': 'Type',
+                    'Value': 'RoadCongestion'
+                }
+            ]
+        }
+    
+    @staticmethod
+    def get_damage_item_template() -> Dict[str, Any]:
+        """
+        Get template for damage metrics item.
+        
+        Returns:
+            Item template
+        """
+        return {
+            'hex_id': '',  # H3 hexagon ID (partition key)
+            'sensor_metrics': {
+                'acc_x_avg': 0.0,
+                'acc_y_avg': 0.0,
+                'acc_z_avg': 0.0,
+                'gyro_x_avg': 0.0,
+                'gyro_y_avg': 0.0,
+                'gyro_z_avg': 0.0
+            },
+            'derived_metrics': {
+                'roughness_index': 0.0,
+                'spike_index': 0.0,
+                'vertical_displacement': 0.0,
+                'jerk_magnitude': 0.0,
+                'ride_comfort_score': 0.0
+            },
+            'road_damage_area_avg': 0.0,
+            'prophet_classification': '',  # "severe" | "moderate" | "good"
+            'event_count': 0,
+            'last_5_videos': [],  # List of S3 URIs
+            'last_corporation_visit': None,
+            'last_updated': '',  # ISO timestamp
+            'location': {
+                'lat': 0.0,
+                'lon': 0.0
+            }
+        }
+    
+    @staticmethod
+    def get_congestion_item_template() -> Dict[str, Any]:
+        """
+        Get template for congestion metrics item.
+        
+        Returns:
+            Item template
+        """
+        return {
+            'hex_id': '',  # H3 hexagon ID (partition key)
+            'velocity_avg': 0.0,
+            'vehicle_count_avg': 0.0,
+            'vehicle_composition': {
+                'light': 0.0,  # Percentage
+                'medium': 0.0,
+                'heavy': 0.0
+            },
+            'road_name': '',
+            'peak_hour_flag': False,
+            'congestion_level': '',  # "high" | "medium" | "low"
+            'event_count': 0,
+            'last_5_videos': [],  # List of S3 URIs
+            'last_updated': '',  # ISO timestamp
+            'location': {
+                'lat': 0.0,
+                'lon': 0.0
+            }
+        }

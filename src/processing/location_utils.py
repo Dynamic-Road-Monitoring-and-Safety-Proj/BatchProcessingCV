@@ -1,0 +1,239 @@
+"""
+Location utilities for H3 hexagonal tiling and geocoding.
+"""
+
+import h3
+from typing import Tuple, Optional, List, Dict
+import googlemaps
+from datetime import datetime
+
+from config.processing_config import ProcessingConfig
+from utils.logger import get_logger
+
+logger = get_logger(__name__)
+
+
+class LocationUtils:
+    """Handles location-based operations including H3 and geocoding."""
+    
+    def __init__(self, config: ProcessingConfig):
+        """
+        Initialize LocationUtils.
+        
+        Args:
+            config: Processing configuration
+        """
+        self.config = config
+        self.h3_resolution = config.h3_resolution
+        
+        # Initialize Google Maps client if API key is provided
+        self.gmaps_client = None
+        if config.enable_geocoding and config.google_maps_api_key:
+            try:
+                self.gmaps_client = googlemaps.Client(key=config.google_maps_api_key)
+                logger.info("Google Maps API client initialized")
+            except Exception as e:
+                logger.warning(f"Failed to initialize Google Maps client: {e}")
+        
+        logger.info(f"LocationUtils initialized with H3 resolution {self.h3_resolution}")
+    
+    def lat_lon_to_h3(self, lat: float, lon: float) -> str:
+        """
+        Convert latitude/longitude to H3 hexagon ID.
+        
+        Args:
+            lat: Latitude
+            lon: Longitude
+            
+        Returns:
+            H3 hexagon ID string
+        """
+        try:
+            hex_id = h3.geo_to_h3(lat, lon, self.h3_resolution)
+            return hex_id
+        except Exception as e:
+            logger.error(f"Error converting lat/lon to H3: {e}")
+            return ""
+    
+    def h3_to_lat_lon(self, hex_id: str) -> Tuple[float, float]:
+        """
+        Convert H3 hexagon ID to center latitude/longitude.
+        
+        Args:
+            hex_id: H3 hexagon ID
+            
+        Returns:
+            Tuple of (latitude, longitude)
+        """
+        try:
+            lat, lon = h3.h3_to_geo(hex_id)
+            return lat, lon
+        except Exception as e:
+            logger.error(f"Error converting H3 to lat/lon: {e}")
+            return 0.0, 0.0
+    
+    def get_hex_boundary(self, hex_id: str) -> List[Tuple[float, float]]:
+        """
+        Get boundary coordinates of H3 hexagon.
+        
+        Args:
+            hex_id: H3 hexagon ID
+            
+        Returns:
+            List of (lat, lon) tuples forming the boundary
+        """
+        try:
+            boundary = h3.h3_to_geo_boundary(hex_id)
+            return boundary
+        except Exception as e:
+            logger.error(f"Error getting hex boundary: {e}")
+            return []
+    
+    def get_hex_neighbors(self, hex_id: str, k_ring: int = 1) -> List[str]:
+        """
+        Get neighboring hexagons.
+        
+        Args:
+            hex_id: H3 hexagon ID
+            k_ring: Distance of neighbors (1 = immediate neighbors)
+            
+        Returns:
+            List of neighboring H3 hexagon IDs
+        """
+        try:
+            neighbors = h3.k_ring(hex_id, k_ring)
+            return list(neighbors)
+        except Exception as e:
+            logger.error(f"Error getting hex neighbors: {e}")
+            return []
+    
+    def reverse_geocode(self, lat: float, lon: float) -> Optional[str]:
+        """
+        Get road name from latitude/longitude using Google Maps API.
+        
+        Args:
+            lat: Latitude
+            lon: Longitude
+            
+        Returns:
+            Road name or None if not found
+        """
+        if not self.gmaps_client:
+            logger.warning("Google Maps client not initialized")
+            return None
+        
+        try:
+            result = self.gmaps_client.reverse_geocode((lat, lon))
+            
+            if result and len(result) > 0:
+                # Look for route/road name in address components
+                for component in result[0].get('address_components', []):
+                    if 'route' in component.get('types', []):
+                        road_name = component.get('long_name')
+                        logger.debug(f"Reverse geocoded: ({lat}, {lon}) -> {road_name}")
+                        return road_name
+                
+                # Fallback to formatted address
+                formatted_address = result[0].get('formatted_address')
+                logger.debug(f"Reverse geocoded (fallback): ({lat}, {lon}) -> {formatted_address}")
+                return formatted_address
+            
+            return None
+            
+        except googlemaps.exceptions.ApiError as e:
+            logger.error(f"Google Maps API error: {e}")
+            return None
+        except Exception as e:
+            logger.error(f"Error reverse geocoding: {e}")
+            return None
+    
+    def batch_reverse_geocode(
+        self,
+        coordinates: List[Tuple[float, float]]
+    ) -> Dict[Tuple[float, float], Optional[str]]:
+        """
+        Batch reverse geocode multiple coordinates.
+        
+        Args:
+            coordinates: List of (lat, lon) tuples
+            
+        Returns:
+            Dictionary mapping coordinates to road names
+        """
+        results = {}
+        
+        for lat, lon in coordinates:
+            road_name = self.reverse_geocode(lat, lon)
+            results[(lat, lon)] = road_name
+        
+        return results
+    
+    def calculate_distance_km(
+        self,
+        lat1: float,
+        lon1: float,
+        lat2: float,
+        lon2: float
+    ) -> float:
+        """
+        Calculate distance between two coordinates in kilometers.
+        
+        Args:
+            lat1: Latitude of first point
+            lon1: Longitude of first point
+            lat2: Latitude of second point
+            lon2: Longitude of second point
+            
+        Returns:
+            Distance in kilometers
+        """
+        try:
+            # Convert to H3 and use H3's distance calculation
+            hex1 = self.lat_lon_to_h3(lat1, lon1)
+            hex2 = self.lat_lon_to_h3(lat2, lon2)
+            
+            # H3 grid distance (approximate)
+            grid_distance = h3.h3_distance(hex1, hex2)
+            
+            # Convert to kilometers (approximate for resolution 9)
+            # Each H3 edge at resolution 9 is approximately 0.174 km
+            edge_length_km = h3.edge_length(self.h3_resolution, unit='km')
+            distance_km = grid_distance * edge_length_km
+            
+            return distance_km
+            
+        except Exception as e:
+            logger.error(f"Error calculating distance: {e}")
+            return 0.0
+    
+    def get_hex_area_km2(self, hex_id: str) -> float:
+        """
+        Get area of H3 hexagon in square kilometers.
+        
+        Args:
+            hex_id: H3 hexagon ID
+            
+        Returns:
+            Area in square kilometers
+        """
+        try:
+            area_km2 = h3.hex_area(self.h3_resolution, unit='km^2')
+            return area_km2
+        except Exception as e:
+            logger.error(f"Error getting hex area: {e}")
+            return 0.0
+    
+    def is_valid_h3(self, hex_id: str) -> bool:
+        """
+        Check if H3 ID is valid.
+        
+        Args:
+            hex_id: H3 hexagon ID
+            
+        Returns:
+            True if valid
+        """
+        try:
+            return h3.h3_is_valid(hex_id)
+        except:
+            return False

@@ -1,0 +1,269 @@
+"""
+DynamoDB manager for CRUD operations.
+"""
+
+from typing import Dict, Any, Optional
+from botocore.exceptions import ClientError
+
+from config.aws_config import AWSConfig
+from utils.retry import retry_dynamodb_operation
+from utils.logger import get_logger
+from .schema import TableSchema
+from .aggregator import MetricsAggregator
+
+logger = get_logger(__name__)
+
+
+class DynamoDBManager:
+    """Manages DynamoDB operations for metrics storage."""
+    
+    def __init__(self, aws_config: AWSConfig, aggregator: MetricsAggregator):
+        """
+        Initialize DynamoDBManager.
+        
+        Args:
+            aws_config: AWS configuration
+            aggregator: Metrics aggregator
+        """
+        self.config = aws_config
+        self.aggregator = aggregator
+        self.dynamodb = aws_config.get_dynamodb_resource()
+        self.dynamodb_client = aws_config.get_dynamodb_client()
+        logger.info("DynamoDBManager initialized")
+    
+    @retry_dynamodb_operation
+    def create_table_if_not_exists(self, table_name: str, table_type: str) -> bool:
+        """
+        Create DynamoDB table if it doesn't exist.
+        
+        Args:
+            table_name: Table name
+            table_type: 'damage' or 'congestion'
+            
+        Returns:
+            True if table exists or was created
+        """
+        try:
+            # Check if table exists
+            self.dynamodb_client.describe_table(TableName=table_name)
+            logger.info(f"Table {table_name} already exists")
+            return True
+        except ClientError as e:
+            if e.response['Error']['Code'] == 'ResourceNotFoundException':
+                # Create table
+                logger.info(f"Creating table: {table_name}")
+                
+                if table_type == 'damage':
+                    schema = TableSchema.get_damage_table_schema(table_name)
+                elif table_type == 'congestion':
+                    schema = TableSchema.get_congestion_table_schema(table_name)
+                else:
+                    raise ValueError(f"Invalid table type: {table_type}")
+                
+                self.dynamodb_client.create_table(**schema)
+                
+                # Wait for table to be created
+                waiter = self.dynamodb_client.get_waiter('table_exists')
+                waiter.wait(TableName=table_name)
+                
+                logger.info(f"Table {table_name} created successfully")
+                return True
+            else:
+                raise
+    
+    @retry_dynamodb_operation
+    def get_item(self, table_name: str, hex_id: str) -> Optional[Dict[str, Any]]:
+        """
+        Get item from DynamoDB table.
+        
+        Args:
+            table_name: Table name
+            hex_id: H3 hexagon ID (partition key)
+            
+        Returns:
+            Item dictionary or None if not found
+        """
+        try:
+            table = self.dynamodb.Table(table_name)
+            response = table.get_item(Key={'hex_id': hex_id})
+            
+            if 'Item' in response:
+                return response['Item']
+            return None
+            
+        except ClientError as e:
+            if e.response['Error']['Code'] == 'ResourceNotFoundException':
+                logger.warning(f"Table {table_name} not found")
+                return None
+            raise
+    
+    @retry_dynamodb_operation
+    def put_item(self, table_name: str, item: Dict[str, Any]) -> bool:
+        """
+        Put item into DynamoDB table.
+        
+        Args:
+            table_name: Table name
+            item: Item to put
+            
+        Returns:
+            True if successful
+        """
+        table = self.dynamodb.Table(table_name)
+        table.put_item(Item=item)
+        logger.debug(f"Put item in {table_name}: hex_id={item['hex_id']}")
+        return True
+    
+    @retry_dynamodb_operation
+    def update_damage_metrics(
+        self,
+        table_name: str,
+        hex_id: str,
+        data: Dict[str, Any]
+    ) -> bool:
+        """
+        Update or create damage metrics item with aggregation.
+        
+        Args:
+            table_name: Table name
+            hex_id: H3 hexagon ID
+            data: New data to aggregate
+            
+        Returns:
+            True if successful
+        """
+        # Get existing item
+        existing_item = self.get_item(table_name, hex_id)
+        
+        if existing_item:
+            # Aggregate with existing data
+            updated_item = self.aggregator.aggregate_damage_metrics(existing_item, data)
+        else:
+            # Create new item
+            updated_item = self.aggregator.create_new_damage_item(hex_id, data)
+        
+        # Put updated item
+        return self.put_item(table_name, updated_item)
+    
+    @retry_dynamodb_operation
+    def update_congestion_metrics(
+        self,
+        table_name: str,
+        hex_id: str,
+        data: Dict[str, Any]
+    ) -> bool:
+        """
+        Update or create congestion metrics item with aggregation.
+        
+        Args:
+            table_name: Table name
+            hex_id: H3 hexagon ID
+            data: New data to aggregate
+            
+        Returns:
+            True if successful
+        """
+        # Get existing item
+        existing_item = self.get_item(table_name, hex_id)
+        
+        if existing_item:
+            # Aggregate with existing data
+            updated_item = self.aggregator.aggregate_congestion_metrics(existing_item, data)
+        else:
+            # Create new item
+            updated_item = self.aggregator.create_new_congestion_item(hex_id, data)
+        
+        # Put updated item
+        return self.put_item(table_name, updated_item)
+    
+    @retry_dynamodb_operation
+    def batch_write_items(
+        self,
+        table_name: str,
+        items: list
+    ) -> bool:
+        """
+        Batch write items to DynamoDB table.
+        
+        Args:
+            table_name: Table name
+            items: List of items to write
+            
+        Returns:
+            True if successful
+        """
+        if not items:
+            return True
+        
+        table = self.dynamodb.Table(table_name)
+        
+        # DynamoDB batch_write_item has a limit of 25 items
+        batch_size = 25
+        
+        with table.batch_writer() as batch:
+            for i, item in enumerate(items):
+                batch.put_item(Item=item)
+                
+                if (i + 1) % batch_size == 0:
+                    logger.debug(f"Batch wrote {i + 1} items to {table_name}")
+        
+        logger.info(f"Batch wrote {len(items)} items to {table_name}")
+        return True
+    
+    @retry_dynamodb_operation
+    def scan_table(
+        self,
+        table_name: str,
+        filter_expression: Optional[str] = None
+    ) -> list:
+        """
+        Scan entire table (use with caution).
+        
+        Args:
+            table_name: Table name
+            filter_expression: Optional filter expression
+            
+        Returns:
+            List of items
+        """
+        table = self.dynamodb.Table(table_name)
+        items = []
+        
+        scan_kwargs = {}
+        if filter_expression:
+            scan_kwargs['FilterExpression'] = filter_expression
+        
+        try:
+            response = table.scan(**scan_kwargs)
+            items.extend(response.get('Items', []))
+            
+            # Handle pagination
+            while 'LastEvaluatedKey' in response:
+                scan_kwargs['ExclusiveStartKey'] = response['LastEvaluatedKey']
+                response = table.scan(**scan_kwargs)
+                items.extend(response.get('Items', []))
+            
+            logger.info(f"Scanned {len(items)} items from {table_name}")
+            return items
+            
+        except ClientError as e:
+            logger.error(f"Error scanning table {table_name}: {e}")
+            raise
+    
+    def delete_table(self, table_name: str) -> bool:
+        """
+        Delete a DynamoDB table.
+        
+        Args:
+            table_name: Table name
+            
+        Returns:
+            True if successful
+        """
+        try:
+            self.dynamodb_client.delete_table(TableName=table_name)
+            logger.info(f"Deleted table: {table_name}")
+            return True
+        except ClientError as e:
+            logger.error(f"Error deleting table {table_name}: {e}")
+            return False

@@ -1,0 +1,632 @@
+#!/usr/bin/env python3
+"""
+Main orchestrator for AWS EC2 batch processing pipeline.
+Handles end-to-end processing from S3 download to DynamoDB upload.
+"""
+
+import os
+import sys
+import json
+from datetime import datetime
+from pathlib import Path
+from typing import List, Dict, Any, Optional
+
+# Add src to path
+sys.path.insert(0, str(Path(__file__).parent))
+
+from config import AWSConfig, ProcessingConfig
+from data import S3Manager, ProgressTracker, LocalStorageManager
+from processing import VideoProcessor, MetricsCalculator, SensorAnalyzer, LocationUtils, EventMerger
+from database import DynamoDBManager, MetricsAggregator
+from models import DetectionModel, ProphetModel
+from utils import setup_logger, get_logger
+
+# Setup main logger
+logger = setup_logger('main', log_file='/tmp/batch_processing.log')
+
+
+class BatchProcessor:
+    """Main batch processing orchestrator."""
+    
+    def __init__(self):
+        """Initialize the batch processor with all components."""
+        logger.info("Initializing Batch Processor")
+        
+        # Load configurations
+        self.aws_config = AWSConfig.from_environment()
+        self.proc_config = ProcessingConfig.from_environment()
+        
+        # Initialize managers
+        self.s3 = S3Manager(self.aws_config)
+        self.tracker = ProgressTracker(self.s3)
+        self.storage = LocalStorageManager(self.proc_config)
+        
+        # Initialize processors
+        self.video_processor = VideoProcessor(self.proc_config)
+        self.metrics_calculator = MetricsCalculator(self.proc_config)
+        self.sensor_analyzer = SensorAnalyzer(self.proc_config)
+        self.location_utils = LocationUtils(self.proc_config)
+        self.event_merger = EventMerger(event_window_seconds=2.5)  # 5 second total window
+        
+        # Initialize models
+        self.detection_model = DetectionModel(self.proc_config)
+        self.prophet_model = ProphetModel(self.proc_config)
+        
+        # Load YOLO models if paths provided
+        vehicle_model_path = getattr(self.proc_config, 'vehicle_model_path', None)
+        damage_model_path = getattr(self.proc_config, 'damage_model_path', None)
+        
+        if vehicle_model_path:
+            logger.info(f"Loading vehicle model from: {vehicle_model_path}")
+            self.detection_model.load_vehicle_detection_model(vehicle_model_path)
+        
+        if damage_model_path:
+            logger.info(f"Loading damage model from: {damage_model_path}")
+            self.detection_model.load_damage_detection_model(damage_model_path)
+        
+        # Initialize database
+        self.aggregator = MetricsAggregator(self.proc_config)
+        self.db = DynamoDBManager(self.aws_config, self.aggregator)
+        
+        logger.info("Batch Processor initialized successfully")
+    
+    def process_video(
+        self,
+        video_path: str,
+        csv_path: str,
+        csv_data: Dict[str, Any],
+        date_str: str,
+        device_id: str
+    ) -> Optional[Dict[str, Any]]:
+        """
+        Process a single video file with event merger.
+        
+        Args:
+            video_path: Local path to video file
+            csv_path: Local path to CSV file
+            csv_data: Sensor data from CSV (summary)
+            date_str: Date string
+            device_id: Device ID
+            
+        Returns:
+            Processing results dictionary
+        """
+        try:
+            video_name = os.path.basename(video_path)
+            logger.info(f"Processing video: {video_name}")
+            
+            # Extract frames (at 4 FPS like the notebook)
+            frames = self.video_processor.extract_frames(video_path, fps=4)
+            if not frames:
+                logger.warning(f"No frames extracted from {video_name}")
+                return None
+            
+            # Get frame area from first frame
+            frame_area = self.video_processor.calculate_frame_area(frames[0][1])
+            
+            # Process frames for vehicle detection
+            vehicle_frame_results = []
+            pothole_frame_results = []
+            
+            for frame_num, frame in frames:
+                # YOLO expects BGR format from OpenCV (no preprocessing needed)
+                
+                # Detect vehicles (returns counts and coverage)
+                vehicle_detections = self.detection_model.detect_vehicles(frame, frame_area)
+                
+                # Detect road damage/potholes (returns counts, damage area, and raw detections)
+                damage_detections = self.detection_model.detect_road_damage(frame, frame_area)
+                
+                # Combine metrics for vehicle analysis
+                vehicle_frame_results.append({
+                    'frame_num': frame_num,
+                    'vehicle_detections': vehicle_detections,
+                    'damage_detections': damage_detections
+                })
+                
+                # Store pothole detections for event merger
+                if damage_detections.get('pothole_count', 0) > 0:
+                    pothole_frame_results.append({
+                        'frame_number': frame_num,
+                        'bboxes': damage_detections.get('bboxes', []),
+                        'confidences': damage_detections.get('confidences', [])
+                    })
+            
+            # Aggregate metrics across frames
+            aggregated_metrics = self._aggregate_metrics(vehicle_frame_results)
+            
+            # Get location from CSV data
+            location = csv_data.get('location', {})
+            lat = location.get('lat', 0.0)
+            lon = location.get('lon', 0.0)
+            
+            # Convert to H3 hex
+            hex_id = self.location_utils.lat_lon_to_h3(lat, lon)
+            
+            # Merge pothole detections with CSV sensor data
+            merged_events = self.event_merger.merge_events(
+                csv_path=csv_path,
+                video_filename=video_name,
+                pothole_detections=pothole_frame_results,
+                fps=4.0
+            )
+            
+            # Get H3 hexagon details
+            hex_center = self.location_utils.h3_to_lat_lon(hex_id)
+            hex_boundary = self.location_utils.get_h3_boundary(hex_id)
+            
+            # Calculate video metadata
+            video_duration_seconds = len(frames) / 4.0  # fps=4
+            
+            # Create event result with enhanced metadata
+            timestamp = datetime.utcnow().isoformat()
+            event_result = {
+                'event_id': f"{device_id}_{timestamp}",
+                'device_id': device_id,
+                'timestamp': timestamp,
+                'date': date_str,
+                'video_name': video_name,
+                'location': {
+                    'lat': lat,
+                    'lon': lon,
+                    'hex_id': hex_id,
+                    'hex_center': hex_center,
+                    'hex_boundary': hex_boundary,
+                    'h3_resolution': self.proc_config.h3_resolution
+                },
+                'video_metadata': {
+                    'duration_seconds': round(video_duration_seconds, 2),
+                    'total_frames': len(frames),
+                    'fps': 4.0,
+                    'frames_analyzed': len(vehicle_frame_results)
+                },
+                'frames': vehicle_frame_results,
+                'aggregated_metrics': aggregated_metrics,
+                'sensor_data': csv_data,
+                'pothole_events': merged_events
+            }
+            
+            logger.info(f"Successfully processed video: {video_name} with {len(merged_events)} pothole events")
+            return event_result
+            
+        except Exception as e:
+            logger.error(f"Error processing video {video_path}: {e}", exc_info=True)
+            return None
+    
+    def process_device(self, date_str: str, device_id: str) -> bool:
+        """
+        Process all videos for a specific device on a specific date.
+        
+        Args:
+            date_str: Date string in dd-mm-yyyy format
+            device_id: Device ID
+            
+        Returns:
+            True if successful
+        """
+        logger.info(f"Processing device: {device_id} for date: {date_str}")
+        
+        # Check if already processed
+        if self.tracker.is_device_processed(date_str, device_id):
+            logger.info(f"Device {device_id} already processed, skipping")
+            return True
+        
+        try:
+            # Get CSV file
+            csv_prefix = f"csv/{date_str}/{device_id}/"
+            csv_objects = self.s3.list_objects(csv_prefix, extension='.csv')
+            
+            if not csv_objects:
+                logger.error(f"No CSV file found for device {device_id}")
+                return False
+            
+            csv_key = csv_objects[0]['key']
+            csv_local_path = self.storage.get_csv_path(date_str, device_id, os.path.basename(csv_key))
+            
+            # Download CSV
+            self.s3.download_file(csv_key, csv_local_path)
+            
+            # Analyze sensor data
+            csv_data = self.sensor_analyzer.analyze_sensor_data(csv_local_path)
+            if not csv_data:
+                logger.error(f"Failed to analyze CSV data for device {device_id}")
+                return False
+            
+            # Get all videos
+            video_prefix = f"videos/{date_str}/{device_id}/"
+            video_objects = self.s3.list_objects(video_prefix, extension='.mp4')
+            
+            if not video_objects:
+                logger.warning(f"No videos found for device {device_id}")
+                return True
+            
+            # Filter unprocessed videos
+            video_names = [v['name'] for v in video_objects]
+            unprocessed_videos = self.tracker.get_unprocessed_videos(date_str, device_id, video_names)
+            
+            if not unprocessed_videos:
+                logger.info(f"All videos already processed for device {device_id}")
+                self.tracker.mark_device_processed(date_str, device_id)
+                return True
+            
+            # Process each video
+            all_events = []
+            for video_name in unprocessed_videos:
+                # Find video object
+                video_obj = next((v for v in video_objects if v['name'] == video_name), None)
+                if not video_obj:
+                    continue
+                
+                # Download video
+                video_local_path = self.storage.get_video_path(date_str, device_id, video_name)
+                self.s3.download_file(video_obj['key'], video_local_path)
+                
+                # Process video (pass CSV path for event merger)
+                event_result = self.process_video(
+                    video_local_path,
+                    csv_local_path,
+                    csv_data,
+                    date_str,
+                    device_id
+                )
+                
+                if event_result:
+                    all_events.append(event_result)
+                    
+                    # Mark video as processed
+                    self.tracker.mark_video_processed(date_str, device_id, video_name)
+                    
+                    # Upload to DynamoDB
+                    self.upload_to_dynamodb(event_result, date_str)
+                
+                # Clean up video file
+                self.storage.delete_file(video_local_path)
+            
+            # Write combined JSON output
+            if all_events:
+                output_path = self.storage.get_output_path(
+                    date_str,
+                    device_id,
+                    f"{device_id}_{date_str}.json"
+                )
+                
+                with open(output_path, 'w') as f:
+                    json.dump(all_events, f, indent=2, default=str)
+                
+                # Upload JSON to S3
+                yyyy_mm_dd, year, month, day = self._convert_date_format(date_str)
+                s3_key = f"events/year={year}/month={month}/day={day}/{device_id}_{yyyy_mm_dd}.json"
+                self.s3.upload_file(output_path, s3_key)
+                
+                # Delete local JSON
+                self.storage.delete_file(output_path)
+            
+            # Clean up CSV
+            self.storage.delete_file(csv_local_path)
+            
+            # Mark device as processed
+            self.tracker.mark_device_processed(date_str, device_id)
+            logger.info(f"Device {device_id} processing complete")
+            return True
+            
+        except Exception as e:
+            logger.error(f"Error processing device {device_id}: {e}", exc_info=True)
+            return False
+    
+    def upload_to_dynamodb(self, event_result: Dict[str, Any], date_str: str) -> bool:
+        """
+        Upload processed event data to DynamoDB tables.
+        
+        Args:
+            event_result: Event processing results
+            date_str: Date string in dd-mm-yyyy format
+            
+        Returns:
+            True if successful
+        """
+        try:
+            hex_id = event_result.get('hex_id')
+            if not hex_id:
+                logger.warning("No hex_id in event result, skipping DynamoDB upload")
+                return False
+            
+            # Convert date format for table names
+            yyyy_mm_dd, _, _, _ = self._convert_date_format(date_str)
+            table_date = yyyy_mm_dd.replace('-', '')
+            
+            # Prepare damage metrics data
+            sensor_data = event_result.get('sensor_data', {})
+            aggregated = event_result.get('aggregated_metrics', {})
+            
+            location_data = event_result.get('location', {})
+            
+            damage_data = {
+                'sensor_metrics': sensor_data.get('sensor_averages', {}),
+                'derived_metrics': sensor_data.get('derived_metrics', {}),
+                'road_damage_area_avg': aggregated.get('road_damage_area_avg', 0.0),
+                'damage_severity_score': aggregated.get('damage_severity_score', 0.0),
+                'damage_frequency': aggregated.get('damage_frequency', 0.0),
+                'total_potholes': aggregated.get('road_damage_counts', {}).get('potholes', 0),
+                'total_cracks': aggregated.get('road_damage_counts', {}).get('road_cracks', 0),
+                'pothole_events_count': len(event_result.get('pothole_events', [])),
+                'prophet_classification': 'moderate',  # Will be updated by Prophet
+                'location': location_data,
+                'videos': [self.s3.get_s3_uri(f"events/{event_result['event_id']}.json")]
+            }
+            
+            # Get damage table name and ensure it exists
+            damage_table = self.proc_config.get_damage_table_name(table_date)
+            self.db.create_table_if_not_exists(damage_table, 'damage')
+            
+            # Update damage metrics
+            self.db.update_damage_metrics(damage_table, hex_id, damage_data)
+            
+            # Prepare congestion metrics data
+            location = sensor_data.get('location', {})
+            lat, lon = location.get('lat', 0.0), location.get('lon', 0.0)
+            
+            # Get road name
+            road_name = self.location_utils.reverse_geocode(lat, lon) or 'Unknown'
+            
+            # Check peak hour
+            timestamp = datetime.fromisoformat(event_result['timestamp'])
+            peak_hour_flag = self.proc_config.is_peak_hour(timestamp.hour)
+            
+            # Calculate congestion level
+            velocity_avg = sensor_data.get('velocity_avg', 0.0)
+            congestion_level = self.metrics_calculator.calculate_congestion_level(velocity_avg)
+            
+            # Get vehicle composition with detailed breakdown
+            total_detections = aggregated.get('total_detections', {})
+            vehicle_composition_data = self.metrics_calculator.classify_vehicle_composition(total_detections)
+            
+            # Extract composition percentages and detailed counts
+            vehicle_composition = {
+                'light': vehicle_composition_data.get('light', 0.0),
+                'medium': vehicle_composition_data.get('medium', 0.0),
+                'heavy': vehicle_composition_data.get('heavy', 0.0)
+            }
+            vehicle_detailed = vehicle_composition_data.get('detailed', {})
+            
+            congestion_data = {
+                'velocity_avg': velocity_avg,
+                'vehicle_count_avg': aggregated.get('total_vehicle_count_avg', 0.0),
+                'vehicle_composition': vehicle_composition,
+                'vehicle_detailed_counts': vehicle_detailed,  # Add detailed per-class counts
+                'traffic_density': aggregated.get('traffic_density', 0.0),
+                'peak_vehicle_count': aggregated.get('peak_vehicle_count', 0),
+                'road_name': road_name,
+                'peak_hour_flag': peak_hour_flag,
+                'congestion_level': congestion_level,
+                'location': location,
+                'videos': [self.s3.get_s3_uri(f"events/{event_result['event_id']}.json")]
+            }
+            
+            # Get congestion table name and ensure it exists
+            congestion_table = self.proc_config.get_congestion_table_name(table_date)
+            self.db.create_table_if_not_exists(congestion_table, 'congestion')
+            
+            # Update congestion metrics
+            self.db.update_congestion_metrics(congestion_table, hex_id, congestion_data)
+            
+            logger.info(f"Uploaded metrics to DynamoDB for hex {hex_id}")
+            return True
+            
+        except Exception as e:
+            logger.error(f"Error uploading to DynamoDB: {e}", exc_info=True)
+            return False
+    
+    def process_date(self, date_str: str) -> bool:
+        """
+        Process all devices for a specific date.
+        
+        Args:
+            date_str: Date string in dd-mm-yyyy format
+            
+        Returns:
+            True if successful
+        """
+        logger.info(f"Processing date: {date_str}")
+        
+        # Check if already processed
+        if self.tracker.is_date_processed(date_str):
+            logger.info(f"Date {date_str} already processed, skipping")
+            return True
+        
+        try:
+            # Get all devices for this date
+            devices = self.s3.list_devices(date_str)
+            
+            if not devices:
+                logger.warning(f"No devices found for date {date_str}")
+                return True
+            
+            logger.info(f"Found {len(devices)} devices for date {date_str}")
+            
+            all_success = True
+            for device_id in devices:
+                success = self.process_device(date_str, device_id)
+                if not success:
+                    all_success = False
+            
+            # Mark date as processed if all devices succeeded
+            if all_success:
+                self.tracker.mark_date_processed(date_str)
+                logger.info(f"Date {date_str} processing complete")
+            else:
+                logger.warning(f"Date {date_str} had some failures")
+            
+            # Clean up date files
+            self.storage.cleanup_date_files(date_str)
+            
+            return all_success
+            
+        except Exception as e:
+            logger.error(f"Error processing date {date_str}: {e}", exc_info=True)
+            return False
+    
+    def run(self) -> bool:
+        """
+        Main entry point to run the batch processing pipeline.
+        
+        Returns:
+            True if all processing completed successfully
+        """
+        logger.info("=" * 80)
+        logger.info("Starting Batch Processing Pipeline")
+        logger.info(f"S3 Bucket: {self.aws_config.s3_bucket_name}")
+        logger.info(f"GPU Enabled: {self.proc_config.use_gpu}")
+        logger.info("=" * 80)
+        
+        try:
+            # Get all dates to process
+            dates = self.s3.list_dates()
+            
+            if not dates:
+                logger.warning("No dates found to process")
+                return True
+            
+            logger.info(f"Found {len(dates)} dates to process")
+            
+            # Process each date
+            processed = 0
+            skipped = 0
+            failed = 0
+            
+            for date_str in dates:
+                if self.tracker.is_date_processed(date_str):
+                    logger.info(f"Skipping already processed date: {date_str}")
+                    skipped += 1
+                    continue
+                
+                success = self.process_date(date_str)
+                if success:
+                    processed += 1
+                else:
+                    failed += 1
+            
+            # Print summary
+            logger.info("=" * 80)
+            logger.info("Pipeline Complete")
+            logger.info(f"  Processed: {processed}")
+            logger.info(f"  Skipped: {skipped}")
+            logger.info(f"  Failed: {failed}")
+            logger.info("=" * 80)
+            
+            return failed == 0
+            
+        except Exception as e:
+            logger.exception(f"Fatal error in pipeline: {e}")
+            return False
+        finally:
+            # Cleanup
+            self.detection_model.unload_models()
+    
+    def _aggregate_metrics(self, frame_results: List[Dict[str, Any]]) -> Dict[str, Any]:
+        """
+        Aggregate metrics across all frames.
+        
+        Args:
+            frame_results: List of frame metrics
+            
+        Returns:
+            Aggregated metrics dictionary
+        """
+        if not frame_results:
+            return {}
+        
+        # Aggregate vehicle metrics
+        total_vehicle_counts = {}
+        total_vehicle_coverage = []
+        
+        for frame in frame_results:
+            vehicle_det = frame.get('vehicle_detections', {})
+            
+            # Aggregate counts
+            for key, value in vehicle_det.items():
+                if not key.endswith('_coverage') and key != 'total_vehicle_count':
+                    if key in total_vehicle_counts:
+                        total_vehicle_counts[key] += value
+                    else:
+                        total_vehicle_counts[key] = value
+            
+            # Collect coverage values
+            if 'total_vehicle_coverage' in vehicle_det:
+                total_vehicle_coverage.append(vehicle_det['total_vehicle_coverage'])
+        
+        # Aggregate damage metrics
+        total_damage = {
+            'potholes': 0,
+            'road_cracks': 0,
+            'barricades': 0,
+            'bad_road': 0
+        }
+        total_damage_areas = []
+        
+        for frame in frame_results:
+            damage_det = frame.get('damage_detections', {})
+            for key in total_damage:
+                total_damage[key] += damage_det.get(key, 0)
+            
+            if 'total_damage_area' in damage_det:
+                total_damage_areas.append(damage_det['total_damage_area'])
+        
+        # Calculate averages and additional metrics
+        num_frames = len(frame_results)
+        total_vehicles = sum(total_vehicle_counts.values())
+        total_damages = sum(total_damage.values())
+        
+        # Calculate damage severity score (0-100)
+        avg_damage_area = sum(total_damage_areas) / len(total_damage_areas) if total_damage_areas else 0
+        damage_density = total_damages / num_frames if num_frames > 0 else 0
+        damage_severity_score = min(100, (avg_damage_area * 1000) + (damage_density * 10))
+        
+        # Traffic density (vehicles per frame)
+        traffic_density = total_vehicles / num_frames if num_frames > 0 else 0
+        
+        # Peak vehicle count in any single frame
+        peak_vehicle_frame = 0
+        for frame in frame_results:
+            frame_count = sum(v for k, v in frame.get('vehicle_detections', {}).items() 
+                            if not k.endswith('_coverage') and k != 'total_vehicle_count')
+            peak_vehicle_frame = max(peak_vehicle_frame, frame_count)
+        
+        return {
+            'total_detections': total_vehicle_counts,
+            'total_vehicle_count': total_vehicles,
+            'total_vehicle_count_avg': total_vehicles / num_frames if num_frames > 0 else 0,
+            'peak_vehicle_count': peak_vehicle_frame,
+            'traffic_density': round(traffic_density, 2),
+            'vehicle_coverage_avg': sum(total_vehicle_coverage) / len(total_vehicle_coverage) if total_vehicle_coverage else 0,
+            'road_damage_counts': total_damage,
+            'total_damage_count': total_damages,
+            'road_damage_area_avg': avg_damage_area,
+            'damage_severity_score': round(damage_severity_score, 2),
+            'frames_processed': num_frames,
+            'frames_with_damage': sum(1 for area in total_damage_areas if area > 0),
+            'damage_frequency': round((sum(1 for area in total_damage_areas if area > 0) / num_frames * 100), 2) if num_frames > 0 else 0
+        }
+    
+    def _convert_date_format(self, date_str: str) -> tuple:
+        """Convert dd-mm-yyyy to YYYY-MM-DD format."""
+        dt = datetime.strptime(date_str, '%d-%m-%Y')
+        yyyy_mm_dd = dt.strftime('%Y-%m-%d')
+        return yyyy_mm_dd, dt.strftime('%Y'), dt.strftime('%m'), dt.strftime('%d')
+
+
+def main():
+    """Main entry point."""
+    try:
+        processor = BatchProcessor()
+        success = processor.run()
+        sys.exit(0 if success else 1)
+    except KeyboardInterrupt:
+        logger.info("Process interrupted by user")
+        sys.exit(130)
+    except Exception as e:
+        logger.exception(f"Fatal error: {e}")
+        sys.exit(1)
+
+
+if __name__ == '__main__':
+    main()
