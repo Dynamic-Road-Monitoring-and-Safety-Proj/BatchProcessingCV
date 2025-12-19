@@ -101,6 +101,11 @@ class SensorAnalyzer:
                 # Extract sensor readings
                 for _, row in group.iterrows():
                     sensor_type = row[sensor_type_col]
+                    
+                    # Skip if sensor_type is NaN or not a string
+                    if pd.isna(sensor_type) or not isinstance(sensor_type, str):
+                        continue
+                    
                     # Handle both full names and truncated names (e.g., 'Acceleron' for 'Accelerometer')
                     if sensor_type.startswith('Accelero'):
                         row_data['accelerometer_x'] = row['Value1']

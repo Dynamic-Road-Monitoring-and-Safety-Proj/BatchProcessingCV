@@ -95,7 +95,8 @@ class BatchProcessor:
         device_id: str
     ) -> Optional[Dict[str, Any]]:
         """
-        Process a single video file with event merger.
+        Process a single video file with optimized batch inference and streaming.
+        Uses parallel model execution and temporal tracking for efficiency.
         
         Args:
             video_path: Local path to video file
@@ -111,42 +112,71 @@ class BatchProcessor:
             video_name = os.path.basename(video_path)
             logger.info(f"Processing video: {video_name}")
             
-            # Extract frames (at 4 FPS like the notebook)
-            frames = self.video_processor.extract_frames(video_path, fps=4)
-            if not frames:
-                logger.warning(f"No frames extracted from {video_name}")
-                return None
+            # Reset temporal trackers for new video
+            self.detection_model.reset_trackers()
             
-            # Get frame area from first frame
-            frame_area = self.video_processor.calculate_frame_area(frames[0][1])
+            # Get video metadata first (without loading frames)
+            video_metadata = self.video_processor.get_video_metadata(video_path)
+            frame_area = video_metadata['width'] * video_metadata['height']
             
-            # Process frames for vehicle detection
+            if frame_area == 0:
+                # Fallback: read first frame for dimensions
+                for frame_num, frame in self.video_processor.extract_frames_streaming(video_path, fps=4):
+                    frame_area = self.video_processor.calculate_frame_area(frame)
+                    break
+                if frame_area == 0:
+                    logger.warning(f"Could not determine frame area for {video_name}")
+                    return None
+            
+            # Determine if we need to store frames for annotation
+            needs_annotation = self.video_annotator is not None
+            batch_size = getattr(self.proc_config, 'batch_size', 8)
+            
+            # Process frames in batches with streaming
             vehicle_frame_results = []
             pothole_frame_results = []
+            stored_frames = [] if needs_annotation else None  # Only store if annotation enabled
             
-            for frame_num, frame in frames:
-                # YOLO expects BGR format from OpenCV (no preprocessing needed)
+            total_frames_processed = 0
+            
+            for frame_batch in self.video_processor.extract_frames_batched(video_path, fps=4, batch_size=batch_size):
+                frame_numbers = [fn for fn, _ in frame_batch]
+                frames = [f for _, f in frame_batch]
                 
-                # Detect vehicles (returns counts and coverage)
-                vehicle_detections = self.detection_model.detect_vehicles(frame, frame_area)
+                # Run both models in parallel on the batch
+                vehicle_batch_results, damage_batch_results = self.detection_model.detect_batch_parallel(
+                    frames, frame_area, use_tracking=True
+                )
                 
-                # Detect road damage/potholes (returns counts, damage area, and raw detections)
-                damage_detections = self.detection_model.detect_road_damage(frame, frame_area)
-                
-                # Combine metrics for vehicle analysis
-                vehicle_frame_results.append({
-                    'frame_num': frame_num,
-                    'vehicle_detections': vehicle_detections,
-                    'damage_detections': damage_detections
-                })
-                
-                # Store pothole detections for event merger
-                if damage_detections.get('pothole_count', 0) > 0:
-                    pothole_frame_results.append({
-                        'frame_number': frame_num,
-                        'bboxes': damage_detections.get('bboxes', []),
-                        'confidences': damage_detections.get('confidences', [])
+                # Process results for each frame in batch
+                for i, (frame_num, frame) in enumerate(frame_batch):
+                    vehicle_detections = vehicle_batch_results[i] if i < len(vehicle_batch_results) else {}
+                    damage_detections = damage_batch_results[i] if i < len(damage_batch_results) else {}
+                    
+                    # Store results
+                    vehicle_frame_results.append({
+                        'frame_num': frame_num,
+                        'vehicle_detections': vehicle_detections,
+                        'damage_detections': damage_detections
                     })
+                    
+                    # Store pothole detections for event merger
+                    if damage_detections.get('potholes', 0) > 0:
+                        pothole_frame_results.append({
+                            'frame_number': frame_num,
+                            'bboxes': damage_detections.get('bboxes', []),
+                            'confidences': damage_detections.get('confidences', [])
+                        })
+                    
+                    # Store frame only if annotation is enabled
+                    if needs_annotation:
+                        stored_frames.append((frame_num, frame))
+                
+                total_frames_processed += len(frame_batch)
+            
+            if total_frames_processed == 0:
+                logger.warning(f"No frames processed from {video_name}")
+                return None
             
             # Aggregate metrics across frames
             aggregated_metrics = self._aggregate_metrics(vehicle_frame_results)
@@ -172,16 +202,16 @@ class BatchProcessor:
             hex_boundary = self.location_utils.get_h3_boundary(hex_id)
             
             # Calculate video metadata
-            video_duration_seconds = len(frames) / 4.0  # fps=4
+            video_duration_seconds = total_frames_processed / 4.0  # fps=4
             
             # Create annotated video if enabled
             annotated_video_url = None
-            if self.video_annotator is not None:
+            if self.video_annotator is not None and stored_frames:
                 annotated_path = video_path.replace('.mp4', '_annotated.mp4')
                 output_settings = self.preferences.output_settings
                 
                 result_path = self.video_annotator.create_annotated_video(
-                    frames=frames,
+                    frames=stored_frames,
                     frame_results=vehicle_frame_results,
                     output_path=annotated_path,
                     fps=output_settings.get('fps', 4),
@@ -199,6 +229,9 @@ class BatchProcessor:
                         os.remove(result_path)
                     except:
                         pass
+                
+                # Free memory from stored frames
+                stored_frames.clear()
             
             # Create event result with enhanced metadata
             timestamp = datetime.utcnow().isoformat()
@@ -224,7 +257,7 @@ class BatchProcessor:
                 },
                 'video_metadata': {
                     'duration_seconds': round(video_duration_seconds, 2),
-                    'total_frames': len(frames),
+                    'total_frames': total_frames_processed,
                     'fps': 4.0,
                     'frames_analyzed': len(vehicle_frame_results)
                 },

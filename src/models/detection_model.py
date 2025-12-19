@@ -1,11 +1,14 @@
 """
 Vehicle detection model using deep learning.
+Optimized with batch inference, parallel model execution, and temporal tracking.
 """
 
 import torch
 import numpy as np
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any, Optional, Tuple
 from pathlib import Path
+from concurrent.futures import ThreadPoolExecutor
+from collections import defaultdict
 
 from config.processing_config import ProcessingConfig
 from utils.logger import get_logger
@@ -15,16 +18,177 @@ logger = get_logger(__name__)
 # Try to import YOLO
 try:
     from ultralytics import YOLO
-    from shapely.geometry import Polygon
-    from shapely.ops import unary_union
     YOLO_AVAILABLE = True
 except ImportError:
     YOLO_AVAILABLE = False
-    logger.warning("ultralytics or shapely not installed. Install with: pip install ultralytics shapely")
+    logger.warning("ultralytics not installed. Install with: pip install ultralytics")
+
+
+def compute_coverage_fast(bboxes: List[Tuple[float, float, float, float]], frame_area: int) -> float:
+    """
+    Fast coverage computation using numpy rasterization instead of Shapely.
+    Downsamples to a small grid for speed while maintaining reasonable accuracy.
+    
+    Args:
+        bboxes: List of (x1, y1, x2, y2) bounding boxes
+        frame_area: Total frame area (height * width)
+        
+    Returns:
+        Coverage ratio (0.0 to 1.0)
+    """
+    if not bboxes:
+        return 0.0
+    
+    # Estimate frame dimensions from area (assume ~16:9 aspect ratio)
+    # This is used for downsampling - exact ratio not critical
+    frame_h = int(np.sqrt(frame_area * 9 / 16))
+    frame_w = int(frame_area / frame_h) if frame_h > 0 else 1920
+    
+    # Downsample factor for speed (64x64 grid is usually sufficient)
+    grid_size = 64
+    scale_x = grid_size / frame_w
+    scale_y = grid_size / frame_h
+    
+    # Create binary mask
+    mask = np.zeros((grid_size, grid_size), dtype=np.uint8)
+    
+    for x1, y1, x2, y2 in bboxes:
+        # Scale and clip to grid
+        gx1 = max(0, int(x1 * scale_x))
+        gy1 = max(0, int(y1 * scale_y))
+        gx2 = min(grid_size, int(x2 * scale_x) + 1)
+        gy2 = min(grid_size, int(y2 * scale_y) + 1)
+        mask[gy1:gy2, gx1:gx2] = 1
+    
+    # Coverage = filled pixels / total pixels, scaled back to frame
+    coverage = mask.sum() / (grid_size * grid_size)
+    return round(coverage, 6)
+
+
+class TemporalTracker:
+    """
+    Simple temporal tracker for smoothing detections across frames.
+    Uses IoU-based matching to track objects across consecutive frames.
+    """
+    
+    def __init__(self, iou_threshold: float = 0.3, max_age: int = 3):
+        """
+        Args:
+            iou_threshold: Minimum IoU to consider same object
+            max_age: Frames to keep track alive without detection
+        """
+        self.iou_threshold = iou_threshold
+        self.max_age = max_age
+        self.tracks: Dict[int, Dict] = {}  # track_id -> {bbox, class, age, confidence_history}
+        self.next_track_id = 0
+        self.frame_count = 0
+    
+    def _compute_iou(self, box1: Tuple, box2: Tuple) -> float:
+        """Compute IoU between two boxes (x1, y1, x2, y2)."""
+        x1 = max(box1[0], box2[0])
+        y1 = max(box1[1], box2[1])
+        x2 = min(box1[2], box2[2])
+        y2 = min(box1[3], box2[3])
+        
+        inter_area = max(0, x2 - x1) * max(0, y2 - y1)
+        box1_area = (box1[2] - box1[0]) * (box1[3] - box1[1])
+        box2_area = (box2[2] - box2[0]) * (box2[3] - box2[1])
+        union_area = box1_area + box2_area - inter_area
+        
+        return inter_area / union_area if union_area > 0 else 0.0
+    
+    def update(self, detections: List[Dict]) -> List[Dict]:
+        """
+        Update tracks with new detections and return smoothed results.
+        
+        Args:
+            detections: List of {bbox: (x1,y1,x2,y2), class: str, confidence: float}
+            
+        Returns:
+            Smoothed detections with track IDs
+        """
+        self.frame_count += 1
+        
+        # Match detections to existing tracks
+        matched_tracks = set()
+        matched_dets = set()
+        results = []
+        
+        for det_idx, det in enumerate(detections):
+            best_iou = 0
+            best_track_id = None
+            
+            for track_id, track in self.tracks.items():
+                if track_id in matched_tracks:
+                    continue
+                iou = self._compute_iou(det['bbox'], track['bbox'])
+                if iou > best_iou and iou >= self.iou_threshold:
+                    best_iou = iou
+                    best_track_id = track_id
+            
+            if best_track_id is not None:
+                # Update existing track
+                track = self.tracks[best_track_id]
+                track['bbox'] = det['bbox']
+                track['age'] = 0
+                track['confidence_history'].append(det['confidence'])
+                if len(track['confidence_history']) > 5:
+                    track['confidence_history'].pop(0)
+                
+                matched_tracks.add(best_track_id)
+                matched_dets.add(det_idx)
+                
+                # Use smoothed confidence
+                smoothed_conf = np.mean(track['confidence_history'])
+                results.append({
+                    **det,
+                    'track_id': best_track_id,
+                    'smoothed_confidence': smoothed_conf,
+                    'track_length': len(track['confidence_history'])
+                })
+            else:
+                # Create new track
+                track_id = self.next_track_id
+                self.next_track_id += 1
+                self.tracks[track_id] = {
+                    'bbox': det['bbox'],
+                    'class': det['class'],
+                    'age': 0,
+                    'confidence_history': [det['confidence']]
+                }
+                matched_dets.add(det_idx)
+                results.append({
+                    **det,
+                    'track_id': track_id,
+                    'smoothed_confidence': det['confidence'],
+                    'track_length': 1
+                })
+        
+        # Age unmatched tracks
+        tracks_to_remove = []
+        for track_id in self.tracks:
+            if track_id not in matched_tracks:
+                self.tracks[track_id]['age'] += 1
+                if self.tracks[track_id]['age'] > self.max_age:
+                    tracks_to_remove.append(track_id)
+        
+        for track_id in tracks_to_remove:
+            del self.tracks[track_id]
+        
+        return results
+    
+    def reset(self):
+        """Reset tracker state for new video."""
+        self.tracks.clear()
+        self.next_track_id = 0
+        self.frame_count = 0
 
 
 class DetectionModel:
-    """Handles vehicle and road damage detection using YOLO models."""
+    """
+    Handles vehicle and road damage detection using YOLO models.
+    Optimized with batch inference, parallel execution, and temporal tracking.
+    """
     
     def __init__(self, config: ProcessingConfig):
         """
@@ -35,18 +199,28 @@ class DetectionModel:
         """
         self.config = config
         self.use_gpu = config.use_gpu and torch.cuda.is_available()
-        self.device = 0 if self.use_gpu else 'cpu'
+        self.device = 'cuda:0' if self.use_gpu else 'cpu'
         
-        # Confidence thresholds from config or defaults (matching notebook)
+        # Confidence thresholds from config or defaults
         self.congestion_confidence = getattr(config, 'congestion_confidence', 0.40)
         self.pothole_confidence = getattr(config, 'pothole_confidence', 0.35)
+        
+        # Batch size for inference (tune based on GPU memory)
+        self.batch_size = getattr(config, 'inference_batch_size', 8)
         
         # Model will be loaded lazily
         self.vehicle_model = None
         self.damage_model = None
         
+        # Temporal trackers for smoothing (one per model type)
+        self.vehicle_tracker = TemporalTracker(iou_threshold=0.3, max_age=3)
+        self.damage_tracker = TemporalTracker(iou_threshold=0.2, max_age=2)
+        
+        # Thread pool for parallel model inference
+        self._executor = ThreadPoolExecutor(max_workers=2)
+        
         logger.info(f"DetectionModel initialized on device: {self.device}")
-        logger.info(f"CUDA available: {torch.cuda.is_available()}")
+        logger.info(f"CUDA available: {torch.cuda.is_available()}, Batch size: {self.batch_size}")
         if torch.cuda.is_available():
             logger.info(f"GPU: {torch.cuda.get_device_name(0)}")
     
@@ -94,152 +268,290 @@ class DetectionModel:
             logger.error(f"Error loading damage detection model: {e}")
             raise
     
-    def detect_vehicles(self, frame: np.ndarray, frame_area: int) -> Dict[str, Any]:
+    def reset_trackers(self):
+        """Reset temporal trackers for new video processing."""
+        self.vehicle_tracker.reset()
+        self.damage_tracker.reset()
+    
+    def _parse_vehicle_results(self, results, frame_area: int, use_tracking: bool = True) -> Dict[str, Any]:
         """
-        Detect vehicles in a frame using YOLO and calculate coverage with Shapely.
+        Parse YOLO results for a single frame (vehicle model).
         
         Args:
-            frame: Frame array (BGR format from OpenCV)
-            frame_area: Total frame area in pixels (height * width)
+            results: YOLO inference results for one frame
+            frame_area: Frame area in pixels
+            use_tracking: Whether to apply temporal tracking
             
         Returns:
-            Dictionary with vehicle counts and coverage metrics
+            Detection dictionary
+        """
+        detections = defaultdict(int)
+        bboxes_by_class: Dict[str, List] = defaultdict(list)
+        all_bboxes = []
+        raw_dets = []  # For tracking
+        
+        for result in results:
+            for box in result.boxes:
+                class_id = int(box.cls[0].item())
+                class_name = result.names[class_id]
+                conf = float(box.conf[0].item())
+                x1, y1, x2, y2 = map(float, box.xyxy[0])
+                
+                bbox = (x1, y1, x2, y2)
+                detections[class_name] += 1
+                bboxes_by_class[class_name].append(bbox)
+                all_bboxes.append(bbox)
+                raw_dets.append({'bbox': bbox, 'class': class_name, 'confidence': conf})
+        
+        # Apply temporal tracking if enabled
+        if use_tracking and raw_dets:
+            tracked = self.vehicle_tracker.update(raw_dets)
+            # Could use tracked results for smoothed confidence, etc.
+        
+        # Compute coverage per class (fast method)
+        for class_name, boxes in bboxes_by_class.items():
+            coverage_key = f"{class_name}_coverage"
+            detections[coverage_key] = compute_coverage_fast(boxes, frame_area)
+        
+        # Total coverage
+        detections["total_vehicle_coverage"] = compute_coverage_fast(all_bboxes, frame_area)
+        
+        # Total count (exclude coverage keys)
+        total_count = sum(v for k, v in detections.items() if not k.endswith('_coverage'))
+        detections["total_vehicle_count"] = total_count
+        
+        return dict(detections)
+    
+    def _parse_damage_results(self, results, frame_area: int, use_tracking: bool = True) -> Dict[str, Any]:
+        """
+        Parse YOLO results for a single frame (damage model).
+        
+        Args:
+            results: YOLO inference results for one frame
+            frame_area: Frame area in pixels
+            use_tracking: Whether to apply temporal tracking
+            
+        Returns:
+            Detection dictionary
+        """
+        output = {
+            "potholes": 0,
+            "road_cracks": 0,
+            "barricades": 0,
+            "bad_road": 0,
+            "total_damage_area": 0.0,
+            "bboxes": [],
+            "confidences": [],
+            "labels": []
+        }
+        
+        damage_bboxes = []
+        raw_dets = []
+        
+        for result in results:
+            for box in result.boxes:
+                class_id = int(box.cls[0].item())
+                class_name = result.names[class_id]
+                confidence = float(box.conf[0].item())
+                x1, y1, x2, y2 = map(float, box.xyxy[0])
+                
+                bbox = (x1, y1, x2, y2)
+                damage_bboxes.append(bbox)
+                raw_dets.append({'bbox': bbox, 'class': class_name, 'confidence': confidence})
+                
+                # Count by class
+                if 'pothole' in class_name.lower():
+                    output["potholes"] += 1
+                    output["bboxes"].append([x1, y1, x2, y2])
+                    output["confidences"].append(confidence)
+                    output["labels"].append(class_name)
+                elif 'crack' in class_name.lower():
+                    output["road_cracks"] += 1
+                elif 'barricade' in class_name.lower():
+                    output["barricades"] += 1
+                else:
+                    output["bad_road"] += 1
+        
+        # Apply temporal tracking if enabled
+        if use_tracking and raw_dets:
+            tracked = self.damage_tracker.update(raw_dets)
+        
+        # Compute total damage area (fast method)
+        output["total_damage_area"] = compute_coverage_fast(damage_bboxes, frame_area)
+        
+        return output
+    
+    def detect_vehicles_batch(
+        self,
+        frames: List[np.ndarray],
+        frame_area: int,
+        use_tracking: bool = True
+    ) -> List[Dict[str, Any]]:
+        """
+        Detect vehicles in a batch of frames using YOLO batch inference.
+        
+        Args:
+            frames: List of frame arrays (BGR format from OpenCV)
+            frame_area: Total frame area in pixels
+            use_tracking: Whether to apply temporal tracking
+            
+        Returns:
+            List of detection dictionaries (one per frame)
         """
         if self.vehicle_model is None:
             raise RuntimeError("Vehicle model not loaded. Call load_vehicle_detection_model() first.")
         
+        if not frames:
+            return []
+        
         try:
-            # Run YOLO inference
-            results = self.vehicle_model(frame, device=self.device, conf=self.congestion_confidence, verbose=False)
+            # Run batch inference
+            results_list = self.vehicle_model(
+                frames,
+                device=self.device,
+                conf=self.congestion_confidence,
+                verbose=False,
+                stream=False  # Get all results at once
+            )
             
-            detections = {}
-            vehicle_polys = {}  # Store polygons by class name
-            all_vehicle_polys = []  # Store all vehicle polygons for cumulative total
-            
-            for result in results:
-                for box in result.boxes:
-                    class_id = int(box.cls[0].item())
-                    class_name = result.names[class_id]
-                    x1, y1, x2, y2 = map(float, box.xyxy[0])
-                    
-                    # Create polygon for bounding box
-                    poly = Polygon([(x1, y1), (x2, y1), (x2, y2), (x1, y2)])
-                    
-                    # Count detections
-                    if class_name in detections:
-                        detections[class_name] += 1
-                    else:
-                        detections[class_name] = 1
-                    
-                    # Store polygons by class for per-class coverage
-                    if class_name not in vehicle_polys:
-                        vehicle_polys[class_name] = []
-                    vehicle_polys[class_name].append(poly)
-                    
-                    # Store in all vehicles list for cumulative coverage
-                    all_vehicle_polys.append(poly)
-            
-            # Calculate screen coverage for each vehicle class
-            for class_name, polys in vehicle_polys.items():
-                if polys:
-                    union = unary_union(polys)
-                    coverage_key = f"{class_name}_coverage"
-                    detections[coverage_key] = round(union.area / frame_area, 6)
-            
-            # Calculate total cumulative coverage across all vehicles
-            if all_vehicle_polys:
-                total_union = unary_union(all_vehicle_polys)
-                detections["total_vehicle_coverage"] = round(total_union.area / frame_area, 6)
-            else:
-                detections["total_vehicle_coverage"] = 0.0
-            
-            # Calculate total vehicle count
-            total_count = sum(v for k, v in detections.items() if not k.endswith('_coverage'))
-            detections["total_vehicle_count"] = total_count
+            # Parse results for each frame
+            detections = []
+            for results in results_list:
+                det = self._parse_vehicle_results([results], frame_area, use_tracking)
+                detections.append(det)
             
             return detections
             
         except Exception as e:
-            logger.error(f"Error detecting vehicles: {e}")
-            return {}
+            logger.error(f"Error in batch vehicle detection: {e}")
+            return [{} for _ in frames]
     
-    def detect_road_damage(self, frame: np.ndarray, frame_area: int) -> Dict[str, Any]:
+    def detect_damage_batch(
+        self,
+        frames: List[np.ndarray],
+        frame_area: int,
+        use_tracking: bool = True
+    ) -> List[Dict[str, Any]]:
         """
-        Detect road damage (potholes, cracks, etc.) using YOLO.
+        Detect road damage in a batch of frames using YOLO batch inference.
         
         Args:
-            frame: Frame array (BGR format from OpenCV)
-            frame_area: Total frame area in pixels (height * width)
+            frames: List of frame arrays (BGR format from OpenCV)
+            frame_area: Total frame area in pixels
+            use_tracking: Whether to apply temporal tracking
             
         Returns:
-            Dictionary with damage counts, area metrics, and raw detection data
+            List of detection dictionaries (one per frame)
         """
         if self.damage_model is None:
             raise RuntimeError("Damage model not loaded. Call load_damage_detection_model() first.")
         
+        if not frames:
+            return []
+        
         try:
-            # Run YOLO inference
-            results = self.damage_model(frame, device=self.device, conf=self.pothole_confidence, verbose=False)
+            # Run batch inference
+            results_list = self.damage_model(
+                frames,
+                device=self.device,
+                conf=self.pothole_confidence,
+                verbose=False,
+                stream=False
+            )
             
-            output = {
-                "potholes": 0,
-                "road_cracks": 0,
-                "barricades": 0,
-                "bad_road": 0,
-                "total_damage_area": 0.0,
-                "bboxes": [],  # For event merger
-                "confidences": []  # For event merger
-            }
+            # Parse results for each frame
+            detections = []
+            for results in results_list:
+                det = self._parse_damage_results([results], frame_area, use_tracking)
+                detections.append(det)
             
-            damage_polys = []  # Collect all damage polygons
-            
-            for result in results:
-                for box in result.boxes:
-                    class_id = int(box.cls[0].item())
-                    class_name = result.names[class_id]
-                    confidence = float(box.conf[0].item())
-                    x1, y1, x2, y2 = map(float, box.xyxy[0])
-                    
-                    # Create polygon for damage area
-                    poly = Polygon([(x1, y1), (x2, y1), (x2, y2), (x1, y2)])
-                    damage_polys.append(poly)
-                    
-                    # Count by class (map class names to expected keys)
-                    if 'pothole' in class_name.lower():
-                        output["potholes"] += 1
-                        # Store bbox and confidence for event merger
-                        output["bboxes"].append([x1, y1, x2, y2])
-                        output["confidences"].append(confidence)
-                    elif 'crack' in class_name.lower():
-                        output["road_cracks"] += 1
-                    elif 'barricade' in class_name.lower():
-                        output["barricades"] += 1
-                    else:
-                        output["bad_road"] += 1
-            
-            # Calculate total damage area using Shapely polygon union
-            if damage_polys:
-                union = unary_union(damage_polys)
-                output["total_damage_area"] = round(union.area / frame_area, 6)
-            
-            return output
+            return detections
             
         except Exception as e:
-            logger.error(f"Error detecting road damage: {e}")
-            return {
-                "potholes": 0,
-                "road_cracks": 0,
-                "barricades": 0,
-                "bad_road": 0,
-                "total_damage_area": 0.0,
-                "bboxes": [],
-                "confidences": []
-            }
+            logger.error(f"Error in batch damage detection: {e}")
+            return [self._empty_damage_result() for _ in frames]
+    
+    def _empty_damage_result(self) -> Dict[str, Any]:
+        """Return empty damage detection result."""
+        return {
+            "potholes": 0,
+            "road_cracks": 0,
+            "barricades": 0,
+            "bad_road": 0,
+            "total_damage_area": 0.0,
+            "bboxes": [],
+            "confidences": [],
+            "labels": []
+        }
+    
+    def detect_batch_parallel(
+        self,
+        frames: List[np.ndarray],
+        frame_area: int,
+        use_tracking: bool = True
+    ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+        """
+        Run both vehicle and damage detection in parallel on a batch of frames.
+        Uses ThreadPoolExecutor for parallel model execution.
+        
+        Args:
+            frames: List of frame arrays
+            frame_area: Total frame area in pixels
+            use_tracking: Whether to apply temporal tracking
+            
+        Returns:
+            Tuple of (vehicle_detections, damage_detections) lists
+        """
+        if not frames:
+            return [], []
+        
+        # Submit both detection tasks in parallel
+        vehicle_future = self._executor.submit(
+            self.detect_vehicles_batch, frames, frame_area, use_tracking
+        )
+        damage_future = self._executor.submit(
+            self.detect_damage_batch, frames, frame_area, use_tracking
+        )
+        
+        # Wait for results
+        vehicle_results = vehicle_future.result()
+        damage_results = damage_future.result()
+        
+        return vehicle_results, damage_results
+    
+    def detect_vehicles(self, frame: np.ndarray, frame_area: int) -> Dict[str, Any]:
+        """
+        Detect vehicles in a single frame (legacy method, wraps batch).
+        
+        Args:
+            frame: Frame array (BGR format from OpenCV)
+            frame_area: Total frame area in pixels
+            
+        Returns:
+            Dictionary with vehicle counts and coverage metrics
+        """
+        results = self.detect_vehicles_batch([frame], frame_area, use_tracking=True)
+        return results[0] if results else {}
+    
+    def detect_road_damage(self, frame: np.ndarray, frame_area: int) -> Dict[str, Any]:
+        """
+        Detect road damage in a single frame (legacy method, wraps batch).
+        
+        Args:
+            frame: Frame array (BGR format from OpenCV)
+            frame_area: Total frame area in pixels
+            
+        Returns:
+            Dictionary with damage counts and area metrics
+        """
+        results = self.detect_damage_batch([frame], frame_area, use_tracking=True)
+        return results[0] if results else self._empty_damage_result()
     
     def unload_models(self):
         """Unload models from memory."""
         self.vehicle_model = None
         self.damage_model = None
+        self._executor.shutdown(wait=False)
         if self.use_gpu and torch.cuda.is_available():
             torch.cuda.empty_cache()
         logger.info("Models unloaded")

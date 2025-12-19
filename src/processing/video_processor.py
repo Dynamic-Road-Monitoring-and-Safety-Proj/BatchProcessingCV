@@ -1,10 +1,11 @@
 """
 Video processing with frame extraction and vehicle detection.
+Optimized with streaming frame extraction and efficient batch processing.
 """
 
 import cv2
 import numpy as np
-from typing import List, Dict, Any, Optional, Tuple
+from typing import List, Dict, Any, Optional, Tuple, Generator, Iterator
 from pathlib import Path
 
 from config.processing_config import ProcessingConfig
@@ -14,7 +15,7 @@ logger = get_logger(__name__)
 
 
 class VideoProcessor:
-    """Handles video frame extraction and preprocessing."""
+    """Handles video frame extraction and preprocessing with streaming support."""
     
     def __init__(self, config: ProcessingConfig):
         """
@@ -27,11 +28,13 @@ class VideoProcessor:
         self.frame_skip = config.frame_skip
         self.target_width = config.target_frame_width
         self.target_height = config.target_frame_height
+        self.batch_size = getattr(config, 'batch_size', 8)
         logger.info("VideoProcessor initialized")
     
     def extract_frames(self, video_path: str, fps: int = 4) -> List[Tuple[int, np.ndarray]]:
         """
         Extract frames from video file at specified FPS (matching notebook approach).
+        This method loads all frames into memory - use extract_frames_streaming for large videos.
         
         Args:
             video_path: Path to video file
@@ -40,22 +43,35 @@ class VideoProcessor:
         Returns:
             List of (frame_number, frame_array) tuples
         """
-        frames = []
+        frames = list(self.extract_frames_streaming(video_path, fps))
+        return frames
+    
+    def extract_frames_streaming(self, video_path: str, fps: int = 4) -> Generator[Tuple[int, np.ndarray], None, None]:
+        """
+        Extract frames from video as a generator (memory efficient).
+        Uses cap.grab() for efficient frame skipping.
         
+        Args:
+            video_path: Path to video file
+            fps: Frames per second to extract
+            
+        Yields:
+            (frame_number, frame_array) tuples
+        """
+        cap = None
         try:
             cap = cv2.VideoCapture(video_path)
             
             if not cap.isOpened():
                 logger.error(f"Failed to open video: {video_path}")
-                return frames
+                return
             
             video_fps = cap.get(cv2.CAP_PROP_FPS)
             total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
             
             if video_fps == 0:
                 logger.warning(f"Could not read FPS for {video_path}")
-                cap.release()
-                return frames
+                return
             
             # Calculate frame interval (extract every Nth frame)
             frame_interval = max(1, round(video_fps / fps))
@@ -68,26 +84,59 @@ class VideoProcessor:
             frame_number = 0
             extracted_count = 0
             
-            while True:
-                ret, frame = cap.read()
-                if not ret:
-                    break
-                
-                # Process every Nth frame based on interval
+            while frame_number < total_frames:
                 if frame_number % frame_interval == 0:
-                    # Keep frame in original size (BGR format for YOLO)
-                    frames.append((frame_number, frame))
+                    # We need this frame - decode it
+                    ret, frame = cap.read()
+                    if not ret:
+                        break
+                    yield (frame_number, frame)
                     extracted_count += 1
+                else:
+                    # Skip this frame - grab without decoding is faster
+                    if not cap.grab():
+                        break
                 
                 frame_number += 1
             
-            cap.release()
             logger.info(f"Extracted {extracted_count} frames from {total_frames} total frames")
             
         except Exception as e:
             logger.error(f"Error extracting frames from {video_path}: {e}")
+        finally:
+            if cap is not None:
+                cap.release()
+    
+    def extract_frames_batched(
+        self,
+        video_path: str,
+        fps: int = 4,
+        batch_size: Optional[int] = None
+    ) -> Generator[List[Tuple[int, np.ndarray]], None, None]:
+        """
+        Extract frames in batches for efficient batch processing.
         
-        return frames
+        Args:
+            video_path: Path to video file
+            fps: Frames per second to extract
+            batch_size: Number of frames per batch (uses config default if None)
+            
+        Yields:
+            Lists of (frame_number, frame_array) tuples
+        """
+        if batch_size is None:
+            batch_size = self.batch_size
+        
+        batch = []
+        for frame_data in self.extract_frames_streaming(video_path, fps):
+            batch.append(frame_data)
+            if len(batch) >= batch_size:
+                yield batch
+                batch = []
+        
+        # Yield remaining frames
+        if batch:
+            yield batch
     
     def calculate_frame_area(self, frame: np.ndarray) -> int:
         """
@@ -110,13 +159,11 @@ class VideoProcessor:
             frame: Frame array (BGR format from OpenCV)
             
         Returns:
-            Frame ready for YOLO inference (BGR format)
+            Frame ready for YOLO inference (BGR format, unchanged)
         """
         # YOLO in ultralytics handles BGR to RGB conversion internally
         # No preprocessing needed, return as-is
-        frame_normalized = frame_rgb.astype(np.float32) / 255.0
-        
-        return frame_normalized
+        return frame
     
     def get_video_metadata(self, video_path: str) -> Dict[str, Any]:
         """
@@ -155,31 +202,21 @@ class VideoProcessor:
         
         return metadata
     
-    def calculate_frame_area(self, frame: np.ndarray) -> int:
-        """
-        Calculate total frame area in pixels.
-        
-        Args:
-            frame: Frame array
-            
-        Returns:
-            Total area in pixels
-        """
-        return frame.shape[0] * frame.shape[1]
-    
-    def batch_frames(self, frames: List[np.ndarray]) -> List[List[np.ndarray]]:
+    def batch_frames(self, frames: List[np.ndarray], batch_size: Optional[int] = None) -> List[List[np.ndarray]]:
         """
         Batch frames for efficient processing.
         
         Args:
             frames: List of frame arrays
+            batch_size: Batch size (uses config default if None)
             
         Returns:
             List of frame batches
         """
-        batches = []
-        batch_size = self.config.batch_size
+        if batch_size is None:
+            batch_size = self.batch_size
         
+        batches = []
         for i in range(0, len(frames), batch_size):
             batch = frames[i:i + batch_size]
             batches.append(batch)
