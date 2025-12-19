@@ -2,6 +2,8 @@
 DynamoDB manager for CRUD operations.
 """
 
+import math
+import numpy as np
 from typing import Dict, Any, Optional
 from botocore.exceptions import ClientError
 
@@ -12,6 +14,31 @@ from .schema import TableSchema
 from .aggregator import MetricsAggregator
 
 logger = get_logger(__name__)
+
+
+def sanitize_for_dynamodb(obj: Any) -> Any:
+    """
+    Recursively sanitize data for DynamoDB.
+    Replaces NaN and Infinity with 0.0 since DynamoDB doesn't support them.
+    Also converts numpy types to Python native types.
+    """
+    # Handle numpy scalar types first
+    if isinstance(obj, (np.floating, np.integer)):
+        obj = float(obj)
+    
+    if isinstance(obj, float):
+        if math.isnan(obj) or math.isinf(obj):
+            return 0.0
+        return obj
+    elif isinstance(obj, np.ndarray):
+        return [sanitize_for_dynamodb(item) for item in obj.tolist()]
+    elif isinstance(obj, dict):
+        return {k: sanitize_for_dynamodb(v) for k, v in obj.items()}
+    elif isinstance(obj, list):
+        return [sanitize_for_dynamodb(item) for item in obj]
+    elif isinstance(obj, tuple):
+        return tuple(sanitize_for_dynamodb(item) for item in obj)
+    return obj
 
 
 class DynamoDBManager:
@@ -109,8 +136,10 @@ class DynamoDBManager:
         Returns:
             True if successful
         """
+        # Sanitize item to remove NaN/Infinity values
+        sanitized_item = sanitize_for_dynamodb(item)
         table = self.dynamodb.Table(table_name)
-        table.put_item(Item=item)
+        table.put_item(Item=sanitized_item)
         logger.debug(f"Put item in {table_name}: hex_id={item['hex_id']}")
         return True
     
@@ -132,6 +161,9 @@ class DynamoDBManager:
         Returns:
             True if successful
         """
+        # Sanitize input data first
+        data = sanitize_for_dynamodb(data)
+        
         # Get existing item
         existing_item = self.get_item(table_name, hex_id)
         
@@ -141,6 +173,9 @@ class DynamoDBManager:
         else:
             # Create new item
             updated_item = self.aggregator.create_new_damage_item(hex_id, data)
+        
+        # Sanitize again after aggregation (in case aggregator introduces NaN)
+        updated_item = sanitize_for_dynamodb(updated_item)
         
         # Put updated item
         return self.put_item(table_name, updated_item)
@@ -163,6 +198,9 @@ class DynamoDBManager:
         Returns:
             True if successful
         """
+        # Sanitize input data first
+        data = sanitize_for_dynamodb(data)
+        
         # Get existing item
         existing_item = self.get_item(table_name, hex_id)
         
@@ -172,6 +210,9 @@ class DynamoDBManager:
         else:
             # Create new item
             updated_item = self.aggregator.create_new_congestion_item(hex_id, data)
+        
+        # Sanitize again after aggregation
+        updated_item = sanitize_for_dynamodb(updated_item)
         
         # Put updated item
         return self.put_item(table_name, updated_item)

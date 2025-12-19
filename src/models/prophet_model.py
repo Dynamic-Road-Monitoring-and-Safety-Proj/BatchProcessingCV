@@ -41,7 +41,7 @@ class ProphetModel:
         Args:
             historical_data: List of historical damage measurements
             current_damage_area: Current damage area percentage
-            
+        
         Returns:
             Classification: "severe", "moderate", or "good"
         """

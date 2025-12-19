@@ -42,10 +42,17 @@ class SensorAnalyzer:
         try:
             df = pd.read_csv(csv_path)
             
-            # Check if this is the new format (Time, SensorType, Value1, etc.)
-            if 'SensorType' in df.columns and 'Time' in df.columns:
-                logger.info("Detected new CSV format, transforming...")
-                df = self._transform_new_format(df)
+            # Check if this is the new format (Time, SensorType/SensorTyp, Value1, etc.)
+            # Handle both full and truncated column names
+            sensor_type_col = None
+            if 'SensorType' in df.columns:
+                sensor_type_col = 'SensorType'
+            elif 'SensorTyp' in df.columns:
+                sensor_type_col = 'SensorTyp'
+            
+            if sensor_type_col and 'Time' in df.columns:
+                logger.info(f"Detected new CSV format (using '{sensor_type_col}' column), transforming...")
+                df = self._transform_new_format(df, sensor_type_col)
                 if df is None:
                     return None
             
@@ -72,12 +79,13 @@ class SensorAnalyzer:
             logger.error(f"Error loading CSV {csv_path}: {e}")
             return None
     
-    def _transform_new_format(self, df: pd.DataFrame) -> Optional[pd.DataFrame]:
+    def _transform_new_format(self, df: pd.DataFrame, sensor_type_col: str = 'SensorType') -> Optional[pd.DataFrame]:
         """
         Transform new CSV format to expected format.
         
         Args:
             df: DataFrame with new format columns
+            sensor_type_col: Name of the sensor type column (SensorType or SensorTyp)
             
         Returns:
             Transformed DataFrame or None if error
@@ -92,12 +100,13 @@ class SensorAnalyzer:
                 
                 # Extract sensor readings
                 for _, row in group.iterrows():
-                    sensor_type = row['SensorType']
-                    if sensor_type == 'Accelerometer':
+                    sensor_type = row[sensor_type_col]
+                    # Handle both full names and truncated names (e.g., 'Acceleron' for 'Accelerometer')
+                    if sensor_type.startswith('Accelero'):
                         row_data['accelerometer_x'] = row['Value1']
                         row_data['accelerometer_y'] = row['Value2']
                         row_data['accelerometer_z'] = row['Value3']
-                    elif sensor_type == 'Gyroscope':
+                    elif sensor_type.startswith('Gyro'):
                         row_data['gyroscope_x'] = row['Value1']
                         row_data['gyroscope_y'] = row['Value2']
                         row_data['gyroscope_z'] = row['Value3']

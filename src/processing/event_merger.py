@@ -169,6 +169,14 @@ class EventMerger:
                 logger.warning(f"No sensor data found in window for trigger at {trigger_time}")
                 return {}
             
+            # Check if required columns exist
+            required_cols = ['gyroscope_x', 'gyroscope_y', 'gyroscope_z', 
+                           'accelerometer_x', 'accelerometer_y', 'accelerometer_z']
+            missing_cols = [col for col in required_cols if col not in window_df.columns]
+            if missing_cols:
+                logger.warning(f"Missing sensor columns: {missing_cols}. Returning empty metrics.")
+                return {}
+            
             # Aggregate gyroscope data
             gyro_metrics = {
                 'gyro_x_avg': float(window_df['gyroscope_x'].mean()),

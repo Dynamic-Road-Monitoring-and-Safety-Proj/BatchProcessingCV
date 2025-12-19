@@ -7,6 +7,7 @@ Handles end-to-end processing from S3 download to DynamoDB upload.
 import os
 import sys
 import json
+import warnings
 from datetime import datetime
 from pathlib import Path
 from typing import List, Dict, Any, Optional
@@ -14,9 +15,9 @@ from typing import List, Dict, Any, Optional
 # Add src to path
 sys.path.insert(0, str(Path(__file__).parent))
 
-from config import AWSConfig, ProcessingConfig
+from config import AWSConfig, ProcessingConfig, PreferencesManager
 from data import S3Manager, ProgressTracker, LocalStorageManager
-from processing import VideoProcessor, MetricsCalculator, SensorAnalyzer, LocationUtils, EventMerger
+from processing import VideoProcessor, MetricsCalculator, SensorAnalyzer, LocationUtils, EventMerger, VideoAnnotator
 from database import DynamoDBManager, MetricsAggregator
 from models import DetectionModel, ProphetModel
 from utils import setup_logger, get_logger
@@ -40,6 +41,21 @@ class BatchProcessor:
         self.s3 = S3Manager(self.aws_config)
         self.tracker = ProgressTracker(self.s3)
         self.storage = LocalStorageManager(self.proc_config)
+        
+        # Load preferences from S3
+        self.preferences = PreferencesManager(self.s3)
+        self.preferences.load_preferences()
+        
+        # Suppress numpy warnings if configured
+        if self.preferences.suppress_numpy_warnings:
+            warnings.filterwarnings('ignore', category=RuntimeWarning, module='numpy')
+            logger.info("Numpy warnings suppressed per preferences")
+        
+        # Initialize video annotator if enabled
+        self.video_annotator = None
+        if self.preferences.enable_video_annotation:
+            self.video_annotator = VideoAnnotator(self.preferences.annotation_settings)
+            logger.info("Video annotation enabled")
         
         # Initialize processors
         self.video_processor = VideoProcessor(self.proc_config)
@@ -158,14 +174,46 @@ class BatchProcessor:
             # Calculate video metadata
             video_duration_seconds = len(frames) / 4.0  # fps=4
             
+            # Create annotated video if enabled
+            annotated_video_url = None
+            if self.video_annotator is not None:
+                annotated_path = video_path.replace('.mp4', '_annotated.mp4')
+                output_settings = self.preferences.output_settings
+                
+                result_path = self.video_annotator.create_annotated_video(
+                    frames=frames,
+                    frame_results=vehicle_frame_results,
+                    output_path=annotated_path,
+                    fps=output_settings.get('fps', 4),
+                    codec=output_settings.get('video_codec', 'mp4v')
+                )
+                
+                if result_path:
+                    # Upload annotated video to S3
+                    s3_key = f"videos/{date_str}/{device_id}/annotated/{video_name.replace('.mp4', '_annotated.mp4')}"
+                    annotated_video_url = self.s3.upload_file(result_path, s3_key)
+                    logger.info(f"Uploaded annotated video to: {annotated_video_url}")
+                    
+                    # Clean up local annotated file
+                    try:
+                        os.remove(result_path)
+                    except:
+                        pass
+            
             # Create event result with enhanced metadata
             timestamp = datetime.utcnow().isoformat()
+            
+            # Determine video URL for DynamoDB (use annotated if available)
+            video_url = annotated_video_url if annotated_video_url else self.s3.get_s3_uri(f"videos/{date_str}/{device_id}/videos/{video_name}")
+            
             event_result = {
                 'event_id': f"{device_id}_{timestamp}",
                 'device_id': device_id,
                 'timestamp': timestamp,
                 'date': date_str,
                 'video_name': video_name,
+                'video_url': video_url,
+                'annotated_video_url': annotated_video_url,
                 'location': {
                     'lat': lat,
                     'lon': lon,
@@ -347,6 +395,9 @@ class BatchProcessor:
             lat = location_data.get('lat', 0.0)
             lon = location_data.get('lon', 0.0)
             
+            # Use video_url from event_result (annotated if available, else original)
+            video_url = event_result.get('video_url', self.s3.get_s3_uri(f"events/{event_result['event_id']}.json"))
+            
             damage_data = {
                 'sensor_metrics': sensor_data.get('sensor_averages', {}),
                 'derived_metrics': sensor_data.get('derived_metrics', {}),
@@ -358,7 +409,7 @@ class BatchProcessor:
                 'pothole_events_count': len(event_result.get('pothole_events', [])),
                 'prophet_classification': 'moderate',
                 'location': {'lat': lat, 'lon': lon},
-                'videos': [self.s3.get_s3_uri(f"events/{event_result['event_id']}.json")]
+                'videos': [video_url]
             }
             
             # Get damage table name and ensure it exists
@@ -369,7 +420,7 @@ class BatchProcessor:
             # Update damage metrics
             logger.info(f"Updating damage metrics for hex {hex_id}")
             self.db.update_damage_metrics(damage_table, hex_id, damage_data)
-            logger.info(f"✓ Damage metrics uploaded")
+            logger.info(f"[OK] Damage metrics uploaded")
             
             # Prepare congestion metrics data (use same lat/lon as above)
             # Get road name (skip if geocoding disabled to save time)
@@ -409,7 +460,7 @@ class BatchProcessor:
                 'peak_hour_flag': peak_hour_flag,
                 'congestion_level': congestion_level,
                 'location': {'lat': lat, 'lon': lon},
-                'videos': [self.s3.get_s3_uri(f"events/{event_result['event_id']}.json")]
+                'videos': [video_url]
             }
             
             # Get congestion table name and ensure it exists
@@ -421,19 +472,19 @@ class BatchProcessor:
             # Update congestion metrics
             logger.info(f"Updating congestion metrics for hex {hex_id}")
             self.db.update_congestion_metrics(congestion_table, hex_id, congestion_data)
-            logger.info(f"✓ Congestion metrics uploaded")
+            logger.info(f"[OK] Congestion metrics uploaded")
 
-            logger.info(f"✅ Successfully uploaded all metrics to DynamoDB for hex {hex_id}")
+            logger.info(f"[OK] Successfully uploaded all metrics to DynamoDB for hex {hex_id}")
 
             logger.info(f"Uploaded metrics to DynamoDB for hex {hex_id}")
             return True
             
         except KeyError as e:
-            logger.error(f"❌ Missing required field: {e}")
+            logger.error(f"[ERROR] Missing required field: {e}")
             logger.error(f"Event keys: {list(event_result.keys())}")
             return False
         except Exception as e:
-            logger.error(f"❌ DynamoDB upload failed: {e}", exc_info=True)
+            logger.error(f"[ERROR] DynamoDB upload failed: {e}", exc_info=True)
             return False
     
     def process_date(self, date_str: str) -> bool:

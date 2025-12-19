@@ -49,7 +49,8 @@ class LocationUtils:
             H3 hexagon ID string
         """
         try:
-            hex_id = h3.geo_to_h3(lat, lon, self.h3_resolution)
+            # h3 v4 uses latlng_to_cell instead of geo_to_h3
+            hex_id = h3.latlng_to_cell(lat, lon, self.h3_resolution)
             return hex_id
         except Exception as e:
             logger.error(f"Error converting lat/lon to H3: {e}")
@@ -66,7 +67,8 @@ class LocationUtils:
             Tuple of (latitude, longitude)
         """
         try:
-            lat, lon = h3.h3_to_geo(hex_id)
+            # h3 v4 uses cell_to_latlng instead of h3_to_geo
+            lat, lon = h3.cell_to_latlng(hex_id)
             return lat, lon
         except Exception as e:
             logger.error(f"Error converting H3 to lat/lon: {e}")
@@ -83,7 +85,8 @@ class LocationUtils:
             List of (lat, lon) tuples forming the boundary
         """
         try:
-            boundary = h3.h3_to_geo_boundary(hex_id)
+            # h3 v4 uses cell_to_boundary instead of h3_to_geo_boundary
+            boundary = h3.cell_to_boundary(hex_id)
             return boundary
         except Exception as e:
             logger.error(f"Error getting hex boundary: {e}")
@@ -101,11 +104,16 @@ class LocationUtils:
             List of neighboring H3 hexagon IDs
         """
         try:
-            neighbors = h3.k_ring(hex_id, k_ring)
+            # h3 v4 uses grid_disk instead of k_ring
+            neighbors = h3.grid_disk(hex_id, k_ring)
             return list(neighbors)
         except Exception as e:
             logger.error(f"Error getting hex neighbors: {e}")
             return []
+    
+    def get_h3_boundary(self, hex_id: str) -> List[Tuple[float, float]]:
+        """Alias for get_hex_boundary for backward compatibility."""
+        return self.get_hex_boundary(hex_id)
     
     def reverse_geocode(self, lat: float, lon: float) -> Optional[str]:
         """
