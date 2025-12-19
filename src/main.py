@@ -315,7 +315,7 @@ class BatchProcessor:
     
     def upload_to_dynamodb(self, event_result: Dict[str, Any], date_str: str) -> bool:
         """
-        Upload processed event data to DynamoDB tables.
+        Upload processed event data to DynamoDB tables with comprehensive error handling.
         
         Args:
             event_result: Event processing results
@@ -325,10 +325,15 @@ class BatchProcessor:
             True if successful
         """
         try:
-            hex_id = event_result.get('hex_id')
+            # Extract location data (now nested under 'location' key)
+            location_data = event_result.get('location', {})
+            hex_id = location_data.get('hex_id')
+            
             if not hex_id:
-                logger.warning("No hex_id in event result, skipping DynamoDB upload")
+                logger.error(f"No hex_id found in event_result. Keys: {list(event_result.keys())}")
                 return False
+            
+            logger.info(f"Uploading metrics to DynamoDB for hex_id: {hex_id}")
             
             # Convert date format for table names
             yyyy_mm_dd, _, _, _ = self._convert_date_format(date_str)
@@ -338,7 +343,9 @@ class BatchProcessor:
             sensor_data = event_result.get('sensor_data', {})
             aggregated = event_result.get('aggregated_metrics', {})
             
-            location_data = event_result.get('location', {})
+            # Extract location from nested structure
+            lat = location_data.get('lat', 0.0)
+            lon = location_data.get('lon', 0.0)
             
             damage_data = {
                 'sensor_metrics': sensor_data.get('sensor_averages', {}),
@@ -349,24 +356,29 @@ class BatchProcessor:
                 'total_potholes': aggregated.get('road_damage_counts', {}).get('potholes', 0),
                 'total_cracks': aggregated.get('road_damage_counts', {}).get('road_cracks', 0),
                 'pothole_events_count': len(event_result.get('pothole_events', [])),
-                'prophet_classification': 'moderate',  # Will be updated by Prophet
-                'location': location_data,
+                'prophet_classification': 'moderate',
+                'location': {'lat': lat, 'lon': lon},
                 'videos': [self.s3.get_s3_uri(f"events/{event_result['event_id']}.json")]
             }
             
             # Get damage table name and ensure it exists
             damage_table = self.proc_config.get_damage_table_name(table_date)
+            logger.info(f"Creating/verifying damage table: {damage_table}")
             self.db.create_table_if_not_exists(damage_table, 'damage')
             
             # Update damage metrics
+            logger.info(f"Updating damage metrics for hex {hex_id}")
             self.db.update_damage_metrics(damage_table, hex_id, damage_data)
+            logger.info(f"✓ Damage metrics uploaded")
             
-            # Prepare congestion metrics data
-            location = sensor_data.get('location', {})
-            lat, lon = location.get('lat', 0.0), location.get('lon', 0.0)
-            
-            # Get road name
-            road_name = self.location_utils.reverse_geocode(lat, lon) or 'Unknown'
+            # Prepare congestion metrics data (use same lat/lon as above)
+            # Get road name (skip if geocoding disabled to save time)
+            road_name = 'Unknown'
+            if self.proc_config.enable_geocoding and lat != 0.0:
+                try:
+                    road_name = self.location_utils.reverse_geocode(lat, lon) or 'Unknown'
+                except Exception as e:
+                    logger.warning(f"Geocoding failed: {e}")
             
             # Check peak hour
             timestamp = datetime.fromisoformat(event_result['timestamp'])
@@ -391,29 +403,37 @@ class BatchProcessor:
             congestion_data = {
                 'velocity_avg': velocity_avg,
                 'vehicle_count_avg': aggregated.get('total_vehicle_count_avg', 0.0),
-                'vehicle_composition': vehicle_composition,
-                'vehicle_detailed_counts': vehicle_detailed,  # Add detailed per-class counts
                 'traffic_density': aggregated.get('traffic_density', 0.0),
                 'peak_vehicle_count': aggregated.get('peak_vehicle_count', 0),
                 'road_name': road_name,
                 'peak_hour_flag': peak_hour_flag,
                 'congestion_level': congestion_level,
-                'location': location,
+                'location': {'lat': lat, 'lon': lon},
                 'videos': [self.s3.get_s3_uri(f"events/{event_result['event_id']}.json")]
             }
             
             # Get congestion table name and ensure it exists
+            
             congestion_table = self.proc_config.get_congestion_table_name(table_date)
+            logger.info(f"Creating/verifying congestion table: {congestion_table}")
             self.db.create_table_if_not_exists(congestion_table, 'congestion')
-            
+
             # Update congestion metrics
+            logger.info(f"Updating congestion metrics for hex {hex_id}")
             self.db.update_congestion_metrics(congestion_table, hex_id, congestion_data)
-            
+            logger.info(f"✓ Congestion metrics uploaded")
+
+            logger.info(f"✅ Successfully uploaded all metrics to DynamoDB for hex {hex_id}")
+
             logger.info(f"Uploaded metrics to DynamoDB for hex {hex_id}")
             return True
             
+        except KeyError as e:
+            logger.error(f"❌ Missing required field: {e}")
+            logger.error(f"Event keys: {list(event_result.keys())}")
+            return False
         except Exception as e:
-            logger.error(f"Error uploading to DynamoDB: {e}", exc_info=True)
+            logger.error(f"❌ DynamoDB upload failed: {e}", exc_info=True)
             return False
     
     def process_date(self, date_str: str) -> bool:
