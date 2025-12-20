@@ -57,7 +57,7 @@ temp/
 *.csv
 *.mp4
 *.json
-data/
+# data/
 
 # OS files
 .DS_Store
