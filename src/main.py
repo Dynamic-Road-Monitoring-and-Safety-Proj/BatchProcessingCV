@@ -6,18 +6,20 @@ Handles end-to-end processing from S3 download to DynamoDB upload.
 
 import os
 import sys
+from pathlib import Path
+
+# Ensure project root is on sys.path BEFORE any other imports
+# This must happen first to avoid import conflicts
+_project_root = str(Path(__file__).parent.parent.resolve())
+if _project_root not in sys.path:
+    sys.path.insert(0, _project_root)
+
 import json
 import warnings
 from datetime import datetime
-from pathlib import Path
 from typing import List, Dict, Any, Optional
 
-# Ensure project root is on sys.path so imports work when running as script or module
-project_root = Path(__file__).parent.parent.resolve()
-if str(project_root) not in sys.path:
-    sys.path.insert(0, str(project_root))
-
-# Use explicit absolute imports from the `src` package to avoid name collisions
+# Use explicit absolute imports from the `src` package
 from src.config import AWSConfig, ProcessingConfig, PreferencesManager
 from src.data.s3_manager import S3Manager
 from src.data.local_storage import LocalStorageManager
