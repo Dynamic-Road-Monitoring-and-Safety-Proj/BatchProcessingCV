@@ -9,3 +9,4 @@ ultralytics
 prophet
 Pillow
 data
+plotly>=5.0.0\nkaleido
