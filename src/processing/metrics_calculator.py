@@ -2,11 +2,17 @@
 Metrics calculation for vehicle detection and road damage.
 """
 
+import sys
 import numpy as np
+from pathlib import Path as _Path
 from typing import Dict, List, Any, Tuple
 
-from config.processing_config import ProcessingConfig
-from ..utils.logger import get_logger
+_project_root = str(_Path(__file__).parent.parent.parent.resolve())
+if _project_root not in sys.path:
+    sys.path.insert(0, _project_root)
+
+from src.config.processing_config import ProcessingConfig
+from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
 

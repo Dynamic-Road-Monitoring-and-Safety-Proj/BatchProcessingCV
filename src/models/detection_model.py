@@ -4,14 +4,19 @@ Optimized with batch inference, parallel model execution, and temporal tracking.
 """
 
 import torch
+import sys
 import numpy as np
 from typing import List, Dict, Any, Optional, Tuple
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 from collections import defaultdict
 
-from config.processing_config import ProcessingConfig
-from ..utils.logger import get_logger
+_project_root = str(Path(__file__).parent.parent.parent.resolve())
+if _project_root not in sys.path:
+    sys.path.insert(0, _project_root)
+
+from src.config.processing_config import ProcessingConfig
+from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
 

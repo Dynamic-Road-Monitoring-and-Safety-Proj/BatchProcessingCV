@@ -3,10 +3,16 @@ Video annotator for drawing detection boxes on video frames.
 """
 
 import cv2
+import sys
 import numpy as np
 from pathlib import Path
 from typing import List, Dict, Any, Tuple, Optional
-from ..utils.logger import get_logger
+
+_project_root = str(Path(__file__).parent.parent.parent.resolve())
+if _project_root not in sys.path:
+    sys.path.insert(0, _project_root)
+
+from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
