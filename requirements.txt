@@ -8,3 +8,4 @@ googlemaps
 ultralytics
 prophet
 Pillow
+data

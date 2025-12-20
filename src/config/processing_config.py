@@ -121,7 +121,7 @@ class ProcessingConfig:
         config.congestion_confidence = float(os.environ.get('CONGESTION_CONFIDENCE', str(config.congestion_confidence)))
         config.pothole_confidence = float(os.environ.get('POTHOLE_CONFIDENCE', str(config.pothole_confidence)))
         
-        # Model paths
+        # Model paths/home/ec2-user/rdcm/BatchProcessingCV/weights
         config.vehicle_model_path = os.environ.get('VEHICLE_MODEL_PATH', '')
         config.damage_model_path = os.environ.get('DAMAGE_MODEL_PATH', '')
         
