@@ -9,7 +9,7 @@ from typing import List, Dict, Any, Optional, Tuple, Generator, Iterator
 from pathlib import Path
 
 from config.processing_config import ProcessingConfig
-from utils.logger import get_logger
+from ..utils.logger import get_logger
 
 logger = get_logger(__name__)
 

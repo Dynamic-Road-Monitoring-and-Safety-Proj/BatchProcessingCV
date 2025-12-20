@@ -8,7 +8,7 @@ import googlemaps
 from datetime import datetime
 
 from config.processing_config import ProcessingConfig
-from utils.logger import get_logger
+from ..utils.logger import get_logger
 
 logger = get_logger(__name__)
 

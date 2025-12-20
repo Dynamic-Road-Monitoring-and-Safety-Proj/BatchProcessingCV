@@ -11,7 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from collections import defaultdict
 
 from config.processing_config import ProcessingConfig
-from utils.logger import get_logger
+from ..utils.logger import get_logger
 
 logger = get_logger(__name__)
 

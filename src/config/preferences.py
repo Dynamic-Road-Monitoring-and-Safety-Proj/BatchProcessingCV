@@ -4,7 +4,7 @@ Preferences manager for loading runtime configuration from S3.
 
 import json
 from typing import Dict, Any, Optional
-from utils.logger import get_logger
+from ..utils.logger import get_logger
 
 logger = get_logger(__name__)
 
