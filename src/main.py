@@ -21,8 +21,7 @@ from typing import List, Dict, Any, Optional
 
 # Use explicit absolute imports from the `src` package
 from src.config import AWSConfig, ProcessingConfig, PreferencesManager
-from src.data.s3_manager import S3Manager
-from src.data.local_storage import LocalStorageManager
+from src.data import S3Manager, LocalStorageManager
 from src.processing import VideoProcessor, MetricsCalculator, SensorAnalyzer, LocationUtils, EventMerger, VideoAnnotator
 from src.database import DynamoDBManager, MetricsAggregator
 from src.models import DetectionModel, ProphetModel
