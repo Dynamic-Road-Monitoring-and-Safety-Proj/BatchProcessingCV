@@ -60,8 +60,8 @@ class AWSConfig:
         
         inst = cls(
             s3_bucket_name=s3_bucket_name,
-            s3_region=os.environ.get('AWS_REGION', 'us-east-1'),
-            dynamodb_region=os.environ.get('AWS_REGION', 'us-east-1'),
+            s3_region=os.environ.get('AWS_REGION', 'eu-north-1'),
+            dynamodb_region=os.environ.get('AWS_REGION', 'eu-north-1'),
             use_iam_role=os.environ.get('USE_IAM_ROLE', 'true').lower() == 'true',
             max_retry_attempts=int(os.environ.get('MAX_RETRY_ATTEMPTS', '3')),
             connect_timeout=int(os.environ.get('CONNECT_TIMEOUT', '60')),

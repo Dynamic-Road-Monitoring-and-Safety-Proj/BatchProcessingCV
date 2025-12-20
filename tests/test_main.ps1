@@ -73,7 +73,7 @@ if ($exit_code -eq 0) {
     Write-Host ""
     Write-Host "Check outputs:" -ForegroundColor Yellow
     Write-Host "  1. Local JSON: temp/*/output/*.json"
-    Write-Host "  2. S3 events: s3://rdcm/events/"
+    Write-Host "  2. S3 events: s3://rdcm.s3/events/"
     Write-Host "  3. DynamoDB tables:"
     python -c @"
 import boto3

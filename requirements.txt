@@ -1,35 +1,10 @@
-# AWS SDK
-boto3>=1.28.0
-botocore>=1.31.0
-
-# Deep Learning
-torch>=2.0.0
-torchvision>=0.15.0
-opencv-python>=4.8.0
-ultralytics>=8.0.0
-
-# Geometry Processing
-shapely>=2.0.0
-
-# Data Processing
-pandas>=2.0.0
-numpy>=1.24.0
-h3>=3.7.6
-
-# Time Series Analysis
-prophet>=1.1.4
-
-# Google Maps API
-googlemaps>=4.10.0
-
-# Utilities
-python-dateutil>=2.8.2
-pytz>=2023.3
-python-dotenv>=1.0.0
-
-# Development/Testing (optional)
-pytest>=7.4.0
-pytest-cov>=4.1.0
-black>=23.7.0
-flake8>=6.1.0
-mypy>=1.5.0
+boto3
+python-dotenv
+numpy
+pandas
+opencv-python
+h3
+googlemaps
+ultralytics
+prophet
+Pillow

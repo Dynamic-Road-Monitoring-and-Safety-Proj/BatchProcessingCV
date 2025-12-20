@@ -39,8 +39,10 @@ class BatchProcessor:
         
         # Initialize managers
         self.s3 = S3Manager(self.aws_config)
-        self.tracker = ProgressTracker(self.s3)
         self.storage = LocalStorageManager(self.proc_config)
+        
+        # Define processed videos table name
+        self.processed_videos_table = f"{self.aws_config.table_prefix}processed_videos"
         
         # Load preferences from S3
         self.preferences = PreferencesManager(self.s3)
@@ -83,6 +85,10 @@ class BatchProcessor:
         # Initialize database
         self.aggregator = MetricsAggregator(self.proc_config)
         self.db = DynamoDBManager(self.aws_config, self.aggregator)
+        
+        # Create processed videos tracking table
+        logger.info(f"Initializing processed videos table: {self.processed_videos_table}")
+        self.db.create_table_if_not_exists(self.processed_videos_table, 'processed_videos')
         
         logger.info("Batch Processor initialized successfully")
     
@@ -287,11 +293,6 @@ class BatchProcessor:
         """
         logger.info(f"Processing device: {device_id} for date: {date_str}")
         
-        # Check if already processed
-        if self.tracker.is_device_processed(date_str, device_id):
-            logger.info(f"Device {device_id} already processed, skipping")
-            return True
-        
         try:
             # Get CSV file
             csv_prefix = f"csv/{date_str}/{device_id}/"
@@ -321,13 +322,15 @@ class BatchProcessor:
                 logger.warning(f"No videos found for device {device_id}")
                 return True
             
-            # Filter unprocessed videos
+            # Filter unprocessed videos using DynamoDB
             video_names = [v['name'] for v in video_objects]
-            unprocessed_videos = self.tracker.get_unprocessed_videos(date_str, device_id, video_names)
+            processed_videos = self.db.get_processed_videos_for_device(
+                self.processed_videos_table, device_id, date_str
+            )
+            unprocessed_videos = [v for v in video_names if v not in processed_videos]
             
             if not unprocessed_videos:
                 logger.info(f"All videos already processed for device {device_id}")
-                self.tracker.mark_device_processed(date_str, device_id)
                 return True
             
             # Process each video
@@ -354,8 +357,10 @@ class BatchProcessor:
                 if event_result:
                     all_events.append(event_result)
                     
-                    # Mark video as processed
-                    self.tracker.mark_video_processed(date_str, device_id, video_name)
+                    # Mark video as processed in DynamoDB
+                    self.db.mark_video_processed(
+                        self.processed_videos_table, device_id, date_str, video_name
+                    )
                     
                     # Upload to DynamoDB
                     self.upload_to_dynamodb(event_result, date_str)
@@ -385,8 +390,6 @@ class BatchProcessor:
             # Clean up CSV
             self.storage.delete_file(csv_local_path)
             
-            # Mark device as processed
-            self.tracker.mark_device_processed(date_str, device_id)
             logger.info(f"Device {device_id} processing complete")
             return True
             
@@ -532,11 +535,6 @@ class BatchProcessor:
         """
         logger.info(f"Processing date: {date_str}")
         
-        # Check if already processed
-        if self.tracker.is_date_processed(date_str):
-            logger.info(f"Date {date_str} already processed, skipping")
-            return True
-        
         try:
             # Get all devices for this date
             devices = self.s3.list_devices(date_str)
@@ -553,9 +551,7 @@ class BatchProcessor:
                 if not success:
                     all_success = False
             
-            # Mark date as processed if all devices succeeded
             if all_success:
-                self.tracker.mark_date_processed(date_str)
                 logger.info(f"Date {date_str} processing complete")
             else:
                 logger.warning(f"Date {date_str} had some failures")
@@ -594,15 +590,9 @@ class BatchProcessor:
             
             # Process each date
             processed = 0
-            skipped = 0
             failed = 0
             
             for date_str in dates:
-                if self.tracker.is_date_processed(date_str):
-                    logger.info(f"Skipping already processed date: {date_str}")
-                    skipped += 1
-                    continue
-                
                 success = self.process_date(date_str)
                 if success:
                     processed += 1
@@ -613,7 +603,6 @@ class BatchProcessor:
             logger.info("=" * 80)
             logger.info("Pipeline Complete")
             logger.info(f"  Processed: {processed}")
-            logger.info(f"  Skipped: {skipped}")
             logger.info(f"  Failed: {failed}")
             logger.info("=" * 80)
             

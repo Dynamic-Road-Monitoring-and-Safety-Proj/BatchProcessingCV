@@ -5,6 +5,7 @@ This file describes a simple, clear local test flow (4 stages) and a short check
 **Prerequisites**
 - Python 3.10+ virtual environment with project `requirements.txt` installed.
 - Populate your `.env` with AWS credentials, S3 bucket, and model paths.
+- **Download models from S3:** Run `python download_models.py` to fetch weights from `s3://rdcm.s3/weights/`
 - Place test files in S3 or locally following naming conventions:
   - Video: videos/dd-mm-yyyy/device_id/YYYY-MM-DD_HH-MM-SS.mp4
   - CSV: csv/dd-mm-yyyy/device_id/YYYY-MM-DD.csv

@@ -30,6 +30,10 @@ pip install -r requirements.txt
 echo "Checking GPU availability..."
 python3 -c "import torch; print('GPU available:', torch.cuda.is_available())"
 
+# Download models if not present
+echo "Checking for model files..."
+python3 download_models.py
+
 # Create necessary directories
 echo "Creating directories..."
 mkdir -p /tmp/batch_processing
