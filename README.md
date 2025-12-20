@@ -90,8 +90,8 @@ src/
 
 ```bash
 # AWS Configuration (Required)
-export S3_BUCKET_NAME="your-bucket-name"
-export AWS_REGION="us-east-1"
+export S3_BUCKET_NAME="rdcm.s3"
+export AWS_REGION="eu-north-1"
 
 # Processing Configuration
 export USE_GPU="true"
@@ -110,6 +110,30 @@ export LOCAL_TMP_BASE="/tmp/batch_processing"
 
 # DynamoDB
 export DYNAMODB_TABLE_PREFIX="road_"
+```
+
+## Model Setup
+
+The pipeline requires two YOLO model weights stored in S3:
+
+```bash
+# Upload models to S3 (do this once)
+aws s3 cp weights/best_Congestion.pt s3://rdcm.s3/weights/best_Congestion.pt
+aws s3 cp weights/best_Pothole.pt s3://rdcm.s3/weights/best_Pothole.pt
+
+# Download models locally before running pipeline
+python download_models.py
+```
+
+The `download_models.py` script will:
+- Check if models exist locally (paths from .env)
+- Download from `s3://rdcm.s3/weights/` if needed
+- Verify file sizes and integrity
+
+**Environment variables for model paths:**
+```bash
+export VEHICLE_MODEL_PATH="weights/best_Congestion.pt"  # Local path
+export DAMAGE_MODEL_PATH="weights/best_Pothole.pt"      # Local path
 ```
 
 ## Installation

@@ -84,6 +84,8 @@ class DynamoDBManager:
                     schema = TableSchema.get_damage_table_schema(table_name)
                 elif table_type == 'congestion':
                     schema = TableSchema.get_congestion_table_schema(table_name)
+                elif table_type == 'processed_videos':
+                    schema = TableSchema.get_processed_videos_table_schema(table_name)
                 else:
                     raise ValueError(f"Invalid table type: {table_type}")
                 
@@ -308,3 +310,105 @@ class DynamoDBManager:
         except ClientError as e:
             logger.error(f"Error deleting table {table_name}: {e}")
             return False
+    
+    @retry_dynamodb_operation
+    def is_video_processed(self, table_name: str, device_id: str, date_str: str, video_name: str) -> bool:
+        """
+        Check if a video has been processed.
+        
+        Args:
+            table_name: Processed videos table name
+            device_id: Device ID
+            date_str: Date string (dd-mm-yyyy)
+            video_name: Video filename
+            
+        Returns:
+            True if video has been processed
+        """
+        try:
+            # Key format: device_id#video_name (date is already in the filename)
+            video_key = f"{device_id}#{video_name}"
+            table = self.dynamodb.Table(table_name)
+            response = table.get_item(
+                Key={
+                    'device_id': device_id,
+                    'video_key': video_key
+                }
+            )
+            return 'Item' in response
+        except ClientError as e:
+            if e.response['Error']['Code'] == 'ResourceNotFoundException':
+                logger.warning(f"Table {table_name} not found")
+                return False
+            logger.error(f"Error checking processed video: {e}")
+            return False
+    
+    @retry_dynamodb_operation
+    def mark_video_processed(self, table_name: str, device_id: str, date_str: str, video_name: str) -> bool:
+        """
+        Mark a video as processed.
+        
+        Args:
+            table_name: Processed videos table name
+            device_id: Device ID
+            date_str: Date string (dd-mm-yyyy)
+            video_name: Video filename
+            
+        Returns:
+            True if successful
+        """
+        try:
+            from datetime import datetime
+            # Key format: device_id#video_name (date is already in the filename)
+            video_key = f"{device_id}#{video_name}"
+            table = self.dynamodb.Table(table_name)
+            
+            item = {
+                'device_id': device_id,
+                'video_key': video_key,
+                'date': date_str,
+                'video_name': video_name,
+                'processed_at': datetime.utcnow().isoformat(),
+                'ttl': int((datetime.utcnow().timestamp()) + (365 * 24 * 60 * 60))  # 1 year TTL
+            }
+            
+            table.put_item(Item=item)
+            logger.debug(f"Marked video processed: {device_id}/{video_key}")
+            return True
+        except ClientError as e:
+            logger.error(f"Error marking video processed: {e}")
+            return False
+    
+    @retry_dynamodb_operation
+    def get_processed_videos_for_device(self, table_name: str, device_id: str, date_str: str) -> list:
+        """
+        Get list of processed video names for a device on a specific date.
+        
+        Args:
+            table_name: Processed videos table name
+            device_id: Device ID
+            date_str: Date string (dd-mm-yyyy)
+            
+        Returns:
+            List of processed video names
+        """
+        try:
+            table = self.dynamodb.Table(table_name)
+            # Fetch all processed videos for this device (date is in filename, so no extra prefix needed)
+            response = table.query(
+                KeyConditionExpression='device_id = :device_id AND begins_with(video_key, :prefix)',
+                ExpressionAttributeValues={
+                    ':device_id': device_id,
+                    ':prefix': f"{device_id}#"
+                }
+            )
+            
+            items = response.get('Items', [])
+            video_names = [item['video_name'] for item in items if 'video_name' in item]
+            return video_names
+        except ClientError as e:
+            if e.response['Error']['Code'] == 'ResourceNotFoundException':
+                logger.warning(f"Table {table_name} not found")
+                return []
+            logger.error(f"Error getting processed videos: {e}")
+            return []

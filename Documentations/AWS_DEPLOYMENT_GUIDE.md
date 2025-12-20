@@ -41,7 +41,7 @@ python src/main.py
 ```
 ================================================================================
 Starting Batch Processing Pipeline
-S3 Bucket: rdcm
+S3 Bucket: rdcm.s3
 GPU Enabled: True
 ================================================================================
 Processing date: 12-11-2025
@@ -79,8 +79,8 @@ Your IAM user needs these permissions (already set up in earlier conversation):
         "s3:PutObject"
       ],
       "Resource": [
-        "arn:aws:s3:::rdcm",
-        "arn:aws:s3:::rdcm/*"
+        "arn:aws:s3:::rdcm.s3",
+        "arn:aws:s3:::rdcm.s3/*"
       ]
     },
     {
@@ -221,10 +221,10 @@ Since model files are large (200MB+), store them in S3:
 ```bash
 # On your local machine
 aws s3 cp "B:/College/ILGC/COMPLETE PIPELINE/best_Congestion.pt" \
-    s3://rdcm/models/best_Congestion.pt
+    s3://rdcm.s3/weights/best_Congestion.pt
 
 aws s3 cp "B:/College/ILGC/COMPLETE PIPELINE/best_Pothole.pt" \
-    s3://rdcm/models/best_Pothole.pt
+    s3://rdcm.s3/weights/best_Pothole.pt
 ```
 
 ### 4.4 Configure Environment on EC2
@@ -235,7 +235,7 @@ Create `.env` file on EC2 (without hardcoded credentials):
 # On EC2
 cat > .env << 'EOF'
 # AWS Configuration (IAM role provides credentials automatically)
-S3_BUCKET_NAME=rdcm
+S3_BUCKET_NAME=rdcm.s3
 AWS_REGION=eu-north-1
 
 # Processing Configuration
@@ -290,8 +290,8 @@ set -e
 echo "Downloading YOLO models from S3..."
 mkdir -p /home/ubuntu/models
 
-aws s3 cp s3://rdcm/models/best_Congestion.pt /home/ubuntu/models/
-aws s3 cp s3://rdcm/models/best_Pothole.pt /home/ubuntu/models/
+aws s3 cp s3://rdcm.s3/weights/best_Congestion.pt /home/ubuntu/models/
+aws s3 cp s3://rdcm.s3/weights/best_Pothole.pt /home/ubuntu/models/
 
 echo "✓ Models downloaded successfully"
 ls -lh /home/ubuntu/models/
@@ -504,7 +504,7 @@ sudo /opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl \
 
 **Issue**: "Pipeline runs but no new data"
 - **Fix**: Check progress tracker - may have already processed dates
-  - Delete `s3://rdcm/_processing_state/` to reset
+  - Delete `s3://rdcm.s3/_processing_state/` to reset
 
 ---
 

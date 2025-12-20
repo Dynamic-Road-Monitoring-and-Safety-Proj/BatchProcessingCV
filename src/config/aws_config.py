@@ -31,10 +31,12 @@ class AWSConfig:
     
     # S3 Configuration
     s3_bucket_name: str
-    s3_region: str = 'eu-north-1'
+    s3_region: str = 'ap-south-1'
     
     # DynamoDB Configuration
-    dynamodb_region: str = 'eu-north-1'
+    dynamodb_region: str = 'ap-south-1'
+    # Optional table prefix (kept here for backward compatibility)
+    table_prefix: str = ''
     
     # IAM Role (no explicit credentials needed)
     use_iam_role: bool = True
@@ -60,12 +62,14 @@ class AWSConfig:
         
         inst = cls(
             s3_bucket_name=s3_bucket_name,
-            s3_region=os.environ.get('AWS_REGION', 'us-east-1'),
-            dynamodb_region=os.environ.get('AWS_REGION', 'us-east-1'),
+            # Default to ap-south-1 so we align with the rdcm.s3 bucket unless overridden
+            s3_region=os.environ.get('AWS_REGION', 'ap-south-1'),
+            dynamodb_region=os.environ.get('AWS_REGION', 'ap-south-1'),
             use_iam_role=os.environ.get('USE_IAM_ROLE', 'true').lower() == 'true',
             max_retry_attempts=int(os.environ.get('MAX_RETRY_ATTEMPTS', '3')),
             connect_timeout=int(os.environ.get('CONNECT_TIMEOUT', '60')),
             read_timeout=int(os.environ.get('READ_TIMEOUT', '300')),
+            table_prefix=os.environ.get('TABLE_PREFIX', ''),
         )
         # Backwards-compatible alias expected by some test scripts
         setattr(inst, 'region', inst.s3_region)

@@ -72,7 +72,7 @@ if [ $EXIT_CODE -eq 0 ]; then
     echo ""
     echo "Check outputs:"
     echo "  1. Local JSON: temp/*/output/*.json"
-    echo "  2. S3 events: s3://rdcm/events/"
+    echo "  2. S3 events: s3://rdcm.s3/events/"
     echo "  3. DynamoDB tables:"
     python -c "
 import boto3

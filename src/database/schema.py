@@ -141,3 +141,45 @@ class TableSchema:
                 'lon': 0.0
             }
         }
+    
+    @staticmethod
+    def get_processed_videos_table_schema(table_name: str) -> Dict[str, Any]:
+        """
+        Get schema for processed videos tracking table.
+        
+        Args:
+            table_name: Table name
+            
+        Returns:
+            DynamoDB table schema
+        """
+        return {
+            'TableName': table_name,
+            'KeySchema': [
+                {
+                    'AttributeName': 'device_id',
+                    'KeyType': 'HASH'  # Partition key
+                },
+                {
+                    'AttributeName': 'video_key',
+                    'KeyType': 'RANGE'  # Sort key: date#video_name
+                }
+            ],
+            'AttributeDefinitions': [
+                {
+                    'AttributeName': 'device_id',
+                    'AttributeType': 'S'
+                },
+                {
+                    'AttributeName': 'video_key',
+                    'AttributeType': 'S'
+                }
+            ],
+            'BillingMode': 'PAY_PER_REQUEST',
+            'Tags': [
+                {
+                    'Key': 'Type',
+                    'Value': 'ProcessedVideos'
+                }
+            ]
+        }

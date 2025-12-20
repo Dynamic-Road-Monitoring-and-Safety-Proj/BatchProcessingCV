@@ -27,7 +27,13 @@ pip install -r requirements.txt
 # Check GPU availability
 Write-Host "Checking GPU availability..." -ForegroundColor Yellow
 python -c "import torch; print('GPU available:', torch.cuda.is_available())"
-
+# Download models if not present
+Write-Host "Checking for model files..." -ForegroundColor Cyan
+python download_models.py
+if ($LASTEXITCODE -ne 0) {
+    Write-Host "Error: Failed to download models" -ForegroundColor Red
+    exit 1
+}
 # Create necessary directories
 Write-Host "Creating directories..." -ForegroundColor Yellow
 New-Item -ItemType Directory -Force -Path "$env:TEMP\batch_processing"

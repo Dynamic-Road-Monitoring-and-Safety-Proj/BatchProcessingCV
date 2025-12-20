@@ -40,7 +40,9 @@ class SensorAnalyzer:
             DataFrame or None if error
         """
         try:
-            df = pd.read_csv(csv_path)
+            # Use python engine with sep=None to auto-detect separators and tolerate stray whitespace.
+            # Skip bad lines instead of failing the whole pipeline on noisy CSVs.
+            df = pd.read_csv(csv_path, sep=None, engine='python', on_bad_lines='skip')
             
             # Check if this is the new format (Time, SensorType/SensorTyp, Value1, etc.)
             # Handle both full and truncated column names

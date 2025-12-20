@@ -121,9 +121,11 @@ class ProcessingConfig:
         config.congestion_confidence = float(os.environ.get('CONGESTION_CONFIDENCE', str(config.congestion_confidence)))
         config.pothole_confidence = float(os.environ.get('POTHOLE_CONFIDENCE', str(config.pothole_confidence)))
         
-        # Model paths
-        config.vehicle_model_path = os.environ.get('VEHICLE_MODEL_PATH', '')
-        config.damage_model_path = os.environ.get('DAMAGE_MODEL_PATH', '')
+        # Model paths: default to repo weights/ folder
+        project_root = Path(__file__).parent.parent.parent.resolve()
+        default_weights_dir = project_root / 'weights'
+        config.vehicle_model_path = os.environ.get('VEHICLE_MODEL_PATH', str(default_weights_dir / 'best_Congestion.pt'))
+        config.damage_model_path = os.environ.get('DAMAGE_MODEL_PATH', str(default_weights_dir / 'best_Pothole.pt'))
         
         # Google Maps API key
         config.google_maps_api_key = os.environ.get('GOOGLE_MAPS_API_KEY', '')
