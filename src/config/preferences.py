@@ -3,8 +3,15 @@ Preferences manager for loading runtime configuration from S3.
 """
 
 import json
+import sys
+from pathlib import Path as _Path
 from typing import Dict, Any, Optional
-from ..utils.logger import get_logger
+
+_project_root = str(_Path(__file__).parent.parent.parent.resolve())
+if _project_root not in sys.path:
+    sys.path.insert(0, _project_root)
+
+from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
 

@@ -3,13 +3,19 @@ DynamoDB manager for CRUD operations.
 """
 
 import math
+import sys
 import numpy as np
+from pathlib import Path as _Path
 from typing import Dict, Any, Optional
 from botocore.exceptions import ClientError
 
-from config.aws_config import AWSConfig
-from ..utils.retry import retry_dynamodb_operation
-from ..utils.logger import get_logger
+_project_root = str(_Path(__file__).parent.parent.parent.resolve())
+if _project_root not in sys.path:
+    sys.path.insert(0, _project_root)
+
+from src.config.aws_config import AWSConfig
+from src.utils.retry import retry_dynamodb_operation
+from src.utils.logger import get_logger
 from .schema import TableSchema
 from .aggregator import MetricsAggregator
 

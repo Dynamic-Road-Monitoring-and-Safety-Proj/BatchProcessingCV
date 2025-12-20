@@ -20,7 +20,14 @@ try:
 except ImportError:
     pass  # python-dotenv not installed, skip
 
-from ..utils.logger import get_logger
+# Ensure project root is on path for absolute imports
+import sys
+from pathlib import Path as _Path
+_project_root = str(_Path(__file__).parent.parent.parent.resolve())
+if _project_root not in sys.path:
+    sys.path.insert(0, _project_root)
+
+from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
 

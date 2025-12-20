@@ -3,12 +3,18 @@ Location utilities for H3 hexagonal tiling and geocoding.
 """
 
 import h3
+import sys
+from pathlib import Path as _Path
 from typing import Tuple, Optional, List, Dict
 import googlemaps
 from datetime import datetime
 
-from config.processing_config import ProcessingConfig
-from ..utils.logger import get_logger
+_project_root = str(_Path(__file__).parent.parent.parent.resolve())
+if _project_root not in sys.path:
+    sys.path.insert(0, _project_root)
+
+from src.config.processing_config import ProcessingConfig
+from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
 

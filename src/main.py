@@ -12,13 +12,19 @@ from datetime import datetime
 from pathlib import Path
 from typing import List, Dict, Any, Optional
 
-# Use relative imports to avoid conflicts with installed packages
-from .config import AWSConfig, ProcessingConfig, PreferencesManager
-from .data import S3Manager, LocalStorageManager
-from .processing import VideoProcessor, MetricsCalculator, SensorAnalyzer, LocationUtils, EventMerger, VideoAnnotator
-from .database import DynamoDBManager, MetricsAggregator
-from .models import DetectionModel, ProphetModel
-from .utils import setup_logger, get_logger
+# Ensure project root is on sys.path so imports work when running as script or module
+project_root = Path(__file__).parent.parent.resolve()
+if str(project_root) not in sys.path:
+    sys.path.insert(0, str(project_root))
+
+# Use explicit absolute imports from the `src` package to avoid name collisions
+from src.config import AWSConfig, ProcessingConfig, PreferencesManager
+from src.data.s3_manager import S3Manager
+from src.data.local_storage import LocalStorageManager
+from src.processing import VideoProcessor, MetricsCalculator, SensorAnalyzer, LocationUtils, EventMerger, VideoAnnotator
+from src.database import DynamoDBManager, MetricsAggregator
+from src.models import DetectionModel, ProphetModel
+from src.utils import setup_logger, get_logger
 
 # Setup main logger
 logger = setup_logger('main', log_file='/tmp/batch_processing.log')
