@@ -42,7 +42,7 @@ class BatchProcessor:
         self.storage = LocalStorageManager(self.proc_config)
         
         # Define processed videos table name
-        self.processed_videos_table = f"{self.aws_config.table_prefix}processed_videos"
+        self.processed_videos_table = f"{self.proc_config.table_prefix}processed_videos"
         
         # Load preferences from S3
         self.preferences = PreferencesManager(self.s3)

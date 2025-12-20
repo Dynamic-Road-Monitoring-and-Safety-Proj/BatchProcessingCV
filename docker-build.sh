@@ -3,7 +3,7 @@
 set -e
 
 echo "Building Docker image..."
-docker build -t rdcm-batch-processing:latest .
+docker build -t -batch-processing:latest .
 
 echo "Tagging image..."
 docker tag rdcm-batch-processing:latest rdcm-batch-processing:$(date +%Y%m%d)

@@ -326,7 +326,8 @@ class DynamoDBManager:
             True if video has been processed
         """
         try:
-            video_key = f"{date_str}#{video_name}"
+            # Key format: device_id#video_name (date is already in the filename)
+            video_key = f"{device_id}#{video_name}"
             table = self.dynamodb.Table(table_name)
             response = table.get_item(
                 Key={
@@ -358,7 +359,8 @@ class DynamoDBManager:
         """
         try:
             from datetime import datetime
-            video_key = f"{date_str}#{video_name}"
+            # Key format: device_id#video_name (date is already in the filename)
+            video_key = f"{device_id}#{video_name}"
             table = self.dynamodb.Table(table_name)
             
             item = {
@@ -392,11 +394,12 @@ class DynamoDBManager:
         """
         try:
             table = self.dynamodb.Table(table_name)
+            # Fetch all processed videos for this device (date is in filename, so no extra prefix needed)
             response = table.query(
-                KeyConditionExpression='device_id = :device_id AND begins_with(video_key, :date_prefix)',
+                KeyConditionExpression='device_id = :device_id AND begins_with(video_key, :prefix)',
                 ExpressionAttributeValues={
                     ':device_id': device_id,
-                    ':date_prefix': f"{date_str}#"
+                    ':prefix': f"{device_id}#"
                 }
             )
             
