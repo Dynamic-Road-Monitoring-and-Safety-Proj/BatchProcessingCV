@@ -12,15 +12,13 @@ from datetime import datetime
 from pathlib import Path
 from typing import List, Dict, Any, Optional
 
-# Add src to path
-sys.path.insert(0, str(Path(__file__).parent))
-
-from config import AWSConfig, ProcessingConfig, PreferencesManager
-from data import S3Manager, ProgressTracker, LocalStorageManager
-from processing import VideoProcessor, MetricsCalculator, SensorAnalyzer, LocationUtils, EventMerger, VideoAnnotator
-from database import DynamoDBManager, MetricsAggregator
-from models import DetectionModel, ProphetModel
-from utils import setup_logger, get_logger
+# Use relative imports to avoid conflicts with installed packages
+from .config import AWSConfig, ProcessingConfig, PreferencesManager
+from .data import S3Manager, LocalStorageManager
+from .processing import VideoProcessor, MetricsCalculator, SensorAnalyzer, LocationUtils, EventMerger, VideoAnnotator
+from .database import DynamoDBManager, MetricsAggregator
+from .models import DetectionModel, ProphetModel
+from .utils import setup_logger, get_logger
 
 # Setup main logger
 logger = setup_logger('main', log_file='/tmp/batch_processing.log')
