@@ -357,13 +357,16 @@ class BatchProcessor:
                 if event_result:
                     all_events.append(event_result)
                     
-                    # Mark video as processed in DynamoDB
-                    self.db.mark_video_processed(
-                        self.processed_videos_table, device_id, date_str, video_name
-                    )
-                    
-                    # Upload to DynamoDB
-                    self.upload_to_dynamodb(event_result, date_str)
+                    # Upload to DynamoDB first; only mark processed after successful upload
+                    upload_ok = self.upload_to_dynamodb(event_result, date_str)
+                    if upload_ok:
+                        self.db.mark_video_processed(
+                            self.processed_videos_table, device_id, date_str, video_name
+                        )
+                    else:
+                        logger.warning(
+                            f"Skipped marking processed for {video_name} because upload failed"
+                        )
                 
                 # Clean up video file
                 self.storage.delete_file(video_local_path)
