@@ -8,8 +8,8 @@ from typing import Dict, Any, Optional
 from botocore.exceptions import ClientError
 
 from config.aws_config import AWSConfig
-from utils.retry import retry_dynamodb_operation
-from utils.logger import get_logger
+from ..utils.retry import retry_dynamodb_operation
+from ..utils.logger import get_logger
 from .schema import TableSchema
 from .aggregator import MetricsAggregator
 

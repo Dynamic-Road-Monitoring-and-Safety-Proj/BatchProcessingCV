@@ -8,7 +8,7 @@ from typing import List, Dict, Any, Optional
 from prophet import Prophet
 
 from config.processing_config import ProcessingConfig
-from utils.logger import get_logger
+from ..utils.logger import get_logger
 
 logger = get_logger(__name__)
 
