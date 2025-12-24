@@ -63,8 +63,14 @@ class ProcessingConfig:
     peak_hours_morning: Tuple[int, int] = (7, 10)  # 7 AM to 10 AM
     peak_hours_evening: Tuple[int, int] = (17, 20)  # 5 PM to 8 PM
     
-    # Location processing
-    h3_resolution: int = 9  # ~100m hexagon tiles
+    # Location processing - Different resolutions for different metrics
+    # H3 Resolution reference:
+    # Resolution 9: ~174m edge, ~0.105 km² area
+    # Resolution 10: ~66m edge, ~0.015 km² area (congestion)
+    # Resolution 11: ~25m edge, ~0.002 km² area
+    # Resolution 12: ~9m edge, ~0.0003 km² area (precise congestion)
+    h3_resolution_congestion: int = 12  # ~10m radius for precise traffic monitoring
+    h3_resolution_damage: int = 10  # ~50m radius for road damage aggregation
     
     # Aggregation weights
     aggregation_weight_new: float = 0.7
@@ -77,18 +83,22 @@ class ProcessingConfig:
     prophet_damage_threshold_severe: float = 15.0  # percentage
     prophet_damage_threshold_moderate: float = 5.0  # percentage
     
-    # Google Maps API
-    google_maps_api_key: str = ''
+    # Geocoding API (supports multiple providers)
+    geocoding_provider: str = 'opencage'  # 'opencage', 'nominatim', or 'google'
+    geocoding_api_key: str = ''  # Required for opencage and google
+    google_maps_api_key: str = ''  # Legacy support
     enable_geocoding: bool = True
+    enable_city_detection: bool = True  # Detect city for table naming
     
     # Parallelism
     max_workers: int = 4
     max_concurrent_videos: int = 2
     
-    # DynamoDB
+    # DynamoDB - City-based single tables (no date suffix)
     table_prefix: str = 'road_'
-    damage_table_suffix: str = 'damage'
-    congestion_table_suffix: str = 'congestion'
+    damage_table_name: str = 'damage'  # Will become: road_{city}_damage
+    congestion_table_name: str = 'congestion'  # Will become: road_{city}_congestion
+    default_city: str = 'unknown'  # Fallback if city detection fails
     
     # Ride comfort scoring weights
     ride_comfort_weights: Dict[str, float] = field(default_factory=lambda: {
@@ -114,7 +124,8 @@ class ProcessingConfig:
         config.use_gpu = os.environ.get('USE_GPU', 'true').lower() == 'true'
         config.batch_size = int(os.environ.get('BATCH_SIZE', str(config.batch_size)))
         config.frame_skip = int(os.environ.get('FRAME_SKIP', str(config.frame_skip)))
-        config.h3_resolution = int(os.environ.get('H3_RESOLUTION', str(config.h3_resolution)))
+        config.h3_resolution_congestion = int(os.environ.get('H3_RESOLUTION_CONGESTION', str(config.h3_resolution_congestion)))
+        config.h3_resolution_damage = int(os.environ.get('H3_RESOLUTION_DAMAGE', str(config.h3_resolution_damage)))
         config.max_workers = int(os.environ.get('MAX_WORKERS', str(config.max_workers)))
         
         # Detection thresholds
@@ -127,39 +138,45 @@ class ProcessingConfig:
         config.vehicle_model_path = os.environ.get('VEHICLE_MODEL_PATH', str(default_weights_dir / 'best_Congestion.pt'))
         config.damage_model_path = os.environ.get('DAMAGE_MODEL_PATH', str(default_weights_dir / 'best_Pothole.pt'))
         
-        # Google Maps API key
-        config.google_maps_api_key = os.environ.get('GOOGLE_MAPS_API_KEY', '')
-        config.enable_geocoding = bool(config.google_maps_api_key) and \
+        # Geocoding configuration
+        config.geocoding_provider = os.environ.get('GEOCODING_PROVIDER', config.geocoding_provider)
+        config.geocoding_api_key = os.environ.get('GEOCODING_API_KEY', '')
+        config.google_maps_api_key = os.environ.get('GOOGLE_MAPS_API_KEY', config.geocoding_api_key)  # Legacy support
+        config.enable_geocoding = bool(config.geocoding_api_key or config.google_maps_api_key) and \
                                   os.environ.get('ENABLE_GEOCODING', 'true').lower() == 'true'
+        config.enable_city_detection = os.environ.get('ENABLE_CITY_DETECTION', 'true').lower() == 'true'
         
-        # DynamoDB table prefix
+        # DynamoDB table configuration
         config.table_prefix = os.environ.get('DYNAMODB_TABLE_PREFIX', config.table_prefix)
+        config.default_city = os.environ.get('DEFAULT_CITY', config.default_city)
         
         return config
     
-    def get_damage_table_name(self, date_str: str) -> str:
+    def get_damage_table_name(self, city: str) -> str:
         """
         Get DynamoDB table name for damage metrics.
         
         Args:
-            date_str: Date string in YYYYMMDD format
+            city: Sanitized city name (lowercase, underscores)
             
         Returns:
-            Table name
+            Table name (e.g., 'road_mumbai_damage')
         """
-        return f"{self.table_prefix}{self.damage_table_suffix}_{date_str}"
+        city = city or self.default_city
+        return f"{self.table_prefix}{city}_{self.damage_table_name}"
     
-    def get_congestion_table_name(self, date_str: str) -> str:
+    def get_congestion_table_name(self, city: str) -> str:
         """
         Get DynamoDB table name for congestion metrics.
         
         Args:
-            date_str: Date string in YYYYMMDD format
+            city: Sanitized city name (lowercase, underscores)
             
         Returns:
-            Table name
+            Table name (e.g., 'road_mumbai_congestion')
         """
-        return f"{self.table_prefix}{self.congestion_table_suffix}_{date_str}"
+        city = city or self.default_city
+        return f"{self.table_prefix}{city}_{self.congestion_table_name}"
     
     def is_peak_hour(self, hour: int) -> bool:
         """

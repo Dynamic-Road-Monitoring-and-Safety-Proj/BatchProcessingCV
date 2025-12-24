@@ -23,6 +23,7 @@ from typing import List, Dict, Any, Optional
 from src.config import AWSConfig, ProcessingConfig, PreferencesManager
 from src.data import S3Manager, LocalStorageManager
 from src.processing import VideoProcessor, MetricsCalculator, SensorAnalyzer, LocationUtils, EventMerger, VideoAnnotator
+from src.processing.city_location_utils import CityLocationUtils
 from src.database import DynamoDBManager, MetricsAggregator
 from src.models import DetectionModel, ProphetModel
 from src.utils import setup_logger, get_logger
@@ -69,6 +70,13 @@ class BatchProcessor:
         self.metrics_calculator = MetricsCalculator(self.proc_config)
         self.sensor_analyzer = SensorAnalyzer(self.proc_config)
         self.location_utils = LocationUtils(self.proc_config)
+        
+        # Initialize city location utilities for geocoding
+        api_key = self.proc_config.geocoding_api_key or self.proc_config.google_maps_api_key
+        provider = self.proc_config.geocoding_provider
+        self.city_utils = CityLocationUtils(api_key=api_key, provider=provider)
+        logger.info(f"City location detection: {self.proc_config.enable_city_detection}")
+        
         self.event_merger = EventMerger(event_window_seconds=2.5)  # 5 second total window
         
         # Initialize models
@@ -407,40 +415,52 @@ class BatchProcessor:
     
     def upload_to_dynamodb(self, event_result: Dict[str, Any], date_str: str) -> bool:
         """
-        Upload processed event data to DynamoDB tables with comprehensive error handling.
+        Upload event result to DynamoDB with city-based tables and hexagon averaging.
+        Uses different H3 resolutions: H3-12 (~10m) for congestion, H3-10 (~50m) for damage.
         
         Args:
-            event_result: Event processing results
+            event_result: Event processing result
             date_str: Date string in dd-mm-yyyy format
             
         Returns:
             True if successful
         """
         try:
-            # Extract location data (now nested under 'location' key)
+            logger.info("Uploading metrics to DynamoDB")
+            
+            # Extract location data
             location_data = event_result.get('location', {})
-            hex_id = location_data.get('hex_id')
-            
-            if not hex_id:
-                logger.error(f"No hex_id found in event_result. Keys: {list(event_result.keys())}")
-                return False
-            
-            logger.info(f"Uploading metrics to DynamoDB for hex_id: {hex_id}")
-            
-            # Convert date format for table names
-            yyyy_mm_dd, _, _, _ = self._convert_date_format(date_str)
-            table_date = yyyy_mm_dd.replace('-', '')
-            
-            # Prepare damage metrics data
-            sensor_data = event_result.get('sensor_data', {})
-            aggregated = event_result.get('aggregated_metrics', {})
-            
-            # Extract location from nested structure
             lat = location_data.get('lat', 0.0)
             lon = location_data.get('lon', 0.0)
             
-            # Use video_url from event_result (annotated if available, else original)
+            if lat == 0.0 or lon == 0.0:
+                logger.error("Invalid location coordinates")
+                return False
+            
+            # Get city and state for table naming
+            city_name = self.proc_config.default_city
+            state_name = None
+            
+            if self.proc_config.enable_city_detection:
+                try:
+                    detected_city, detected_state = self.city_utils.get_city_and_state(lat, lon)
+                    if detected_city:
+                        city_name = self.city_utils.get_sanitized_city_name(detected_city)
+                        state_name = detected_state
+                        logger.info(f"Detected location: {detected_city}, {detected_state}")
+                    else:
+                        logger.warning(f"City detection failed, using default: {city_name}")
+                except Exception as e:
+                    logger.warning(f"City detection error: {e}, using default: {city_name}")
+            
+            # Get video URL (annotated if available, else original)
             video_url = event_result.get('video_url', self.s3.get_s3_uri(f"events/{event_result['event_id']}.json"))
+            
+            # ===== DAMAGE METRICS (H3 Resolution 10 - ~50m radius) =====
+            hex_id_damage = self.location_utils.lat_lon_to_h3(lat, lon, resolution=self.proc_config.h3_resolution_damage)
+            
+            sensor_data = event_result.get('sensor_data', {})
+            aggregated = event_result.get('aggregated_metrics', {})
             
             damage_data = {
                 'sensor_metrics': sensor_data.get('sensor_averages', {}),
@@ -452,22 +472,29 @@ class BatchProcessor:
                 'total_cracks': aggregated.get('road_damage_counts', {}).get('road_cracks', 0),
                 'pothole_events_count': len(event_result.get('pothole_events', [])),
                 'prophet_classification': 'moderate',
-                'location': {'lat': lat, 'lon': lon},
+                'location': {
+                    'lat': lat,
+                    'lon': lon,
+                    'city': city_name,
+                    'state': state_name or ''
+                },
                 'videos': [video_url]
             }
             
-            # Get damage table name and ensure it exists
-            damage_table = self.proc_config.get_damage_table_name(table_date)
-            logger.info(f"Creating/verifying damage table: {damage_table}")
+            # Get damage table name (city-based)
+            damage_table = self.proc_config.get_damage_table_name(city_name)
+            logger.info(f"Creating/verifying damage table: {damage_table} (H3-{self.proc_config.h3_resolution_damage})")
             self.db.create_table_if_not_exists(damage_table, 'damage')
             
-            # Update damage metrics
-            logger.info(f"Updating damage metrics for hex {hex_id}")
-            self.db.update_damage_metrics(damage_table, hex_id, damage_data)
-            logger.info(f"[OK] Damage metrics uploaded")
+            # Update damage metrics with hexagon-based averaging
+            logger.info(f"Updating damage metrics for hex {hex_id_damage}")
+            self.db.update_damage_metrics(damage_table, hex_id_damage, damage_data)
+            logger.info(f"[OK] Damage metrics uploaded to {damage_table}")
             
-            # Prepare congestion metrics data (use same lat/lon as above)
-            # Get road name (skip if geocoding disabled to save time)
+            # ===== CONGESTION METRICS (H3 Resolution 12 - ~10m radius) =====
+            hex_id_congestion = self.location_utils.lat_lon_to_h3(lat, lon, resolution=self.proc_config.h3_resolution_congestion)
+            
+            # Get road name (skip if geocoding disabled)
             road_name = 'Unknown'
             if self.proc_config.enable_geocoding and lat != 0.0:
                 try:
@@ -487,7 +514,7 @@ class BatchProcessor:
             total_detections = aggregated.get('total_detections', {})
             vehicle_composition_data = self.metrics_calculator.classify_vehicle_composition(total_detections)
             
-            # Extract composition percentages and detailed counts
+            # Extract composition percentages and detailed counts (THIS IS THE CV OUTPUT FORMAT)
             vehicle_composition = {
                 'light': vehicle_composition_data.get('light', 0.0),
                 'medium': vehicle_composition_data.get('medium', 0.0),
@@ -498,29 +525,33 @@ class BatchProcessor:
             congestion_data = {
                 'velocity_avg': velocity_avg,
                 'vehicle_count_avg': aggregated.get('total_vehicle_count_avg', 0.0),
+                'vehicle_composition': vehicle_composition,
+                'vehicle_detailed': vehicle_detailed,  # Detailed CV output: {'car': 10, 'truck': 5, ...}
                 'traffic_density': aggregated.get('traffic_density', 0.0),
                 'peak_vehicle_count': aggregated.get('peak_vehicle_count', 0),
                 'road_name': road_name,
                 'peak_hour_flag': peak_hour_flag,
                 'congestion_level': congestion_level,
-                'location': {'lat': lat, 'lon': lon},
+                'location': {
+                    'lat': lat,
+                    'lon': lon,
+                    'city': city_name,
+                    'state': state_name or ''
+                },
                 'videos': [video_url]
             }
             
-            # Get congestion table name and ensure it exists
-            
-            congestion_table = self.proc_config.get_congestion_table_name(table_date)
-            logger.info(f"Creating/verifying congestion table: {congestion_table}")
+            # Get congestion table name (city-based)
+            congestion_table = self.proc_config.get_congestion_table_name(city_name)
+            logger.info(f"Creating/verifying congestion table: {congestion_table} (H3-{self.proc_config.h3_resolution_congestion})")
             self.db.create_table_if_not_exists(congestion_table, 'congestion')
-
-            # Update congestion metrics
-            logger.info(f"Updating congestion metrics for hex {hex_id}")
-            self.db.update_congestion_metrics(congestion_table, hex_id, congestion_data)
-            logger.info(f"[OK] Congestion metrics uploaded")
-
-            logger.info(f"[OK] Successfully uploaded all metrics to DynamoDB for hex {hex_id}")
-
-            logger.info(f"Uploaded metrics to DynamoDB for hex {hex_id}")
+            
+            # Update congestion metrics with hexagon-based averaging
+            logger.info(f"Updating congestion metrics for hex {hex_id_congestion}")
+            self.db.update_congestion_metrics(congestion_table, hex_id_congestion, congestion_data)
+            logger.info(f"[OK] Congestion metrics uploaded to {congestion_table}")
+            
+            logger.info(f"[OK] Successfully uploaded all metrics for {city_name} (damage hex: {hex_id_damage}, congestion hex: {hex_id_congestion})")
             return True
             
         except KeyError as e:

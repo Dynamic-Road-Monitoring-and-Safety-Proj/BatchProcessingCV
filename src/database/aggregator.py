@@ -182,6 +182,32 @@ class MetricsAggregator:
             new_val = new_comp.get(key, 0.0)
             aggregated_comp[key] = self.weighted_average(existing_val, new_val)
         
+        # Handle detailed vehicle composition - all 9 classes from CV model
+        # Classes: car, motorcycle, bicycle, cycle_rickshaw, auto_rickshaw, e_rickshaw, bus, truck, tractor
+        existing_detailed = existing_item.get('vehicle_detailed', {})
+        new_detailed = new_data.get('vehicle_detailed', {})
+        
+        # Define all possible vehicle classes (normalize names)
+        all_vehicle_classes = [
+            'car', 'motorcycle', 'bicycle', 'cycle_rickshaw',
+            'auto_rickshaw', 'e_rickshaw', 'bus', 'truck', 'tractor'
+        ]
+        
+        aggregated_detailed = {}
+        # First, include all standard classes
+        for vehicle_type in all_vehicle_classes:
+            existing_val = existing_detailed.get(vehicle_type, 0)
+            new_val = new_detailed.get(vehicle_type, 0)
+            aggregated_detailed[vehicle_type] = self.weighted_average(existing_val, new_val)
+        
+        # Also include any additional classes from input (handles variations in naming)
+        all_vehicle_types = set(existing_detailed.keys()) | set(new_detailed.keys())
+        for vehicle_type in all_vehicle_types:
+            if vehicle_type not in aggregated_detailed:
+                existing_val = existing_detailed.get(vehicle_type, 0)
+                new_val = new_detailed.get(vehicle_type, 0)
+                aggregated_detailed[vehicle_type] = self.weighted_average(existing_val, new_val)
+        
         # Update videos list
         existing_videos = existing_item.get('last_5_videos', [])
         new_videos = new_data.get('videos', [])
@@ -196,6 +222,7 @@ class MetricsAggregator:
             'velocity_avg': aggregated_velocity,
             'vehicle_count_avg': aggregated_count,
             'vehicle_composition': aggregated_comp,
+            'vehicle_detailed': aggregated_detailed,
             'road_name': new_data.get('road_name', existing_item.get('road_name', '')),
             'peak_hour_flag': new_data.get('peak_hour_flag', False),
             'congestion_level': new_data.get('congestion_level', 
@@ -261,6 +288,7 @@ class MetricsAggregator:
         item['velocity_avg'] = data.get('velocity_avg', 0.0)
         item['vehicle_count_avg'] = data.get('vehicle_count_avg', 0.0)
         item['vehicle_composition'] = data.get('vehicle_composition', {})
+        item['vehicle_detailed'] = data.get('vehicle_detailed', {})
         item['road_name'] = data.get('road_name', '')
         item['peak_hour_flag'] = data.get('peak_hour_flag', False)
         item['congestion_level'] = data.get('congestion_level', 'low')

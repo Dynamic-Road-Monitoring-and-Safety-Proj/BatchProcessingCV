@@ -1,6 +1,21 @@
 # AWS EC2 Batch Processing Pipeline
 
-A modular Python application for GPU-accelerated batch processing of video and sensor data from S3, with automated inference, metrics calculation, and DynamoDB storage.
+A modular Python application for GPU-accelerated batch processing of video and sensor data from S3, with automated inference, metrics calculation, and **city-based DynamoDB storage** with hexagon-level aggregation.
+
+## 🆕 Recent Updates (December 2025)
+
+### City-Based DynamoDB Architecture
+The system now uses **city-based single tables** instead of date-based tables:
+- **Automatic city detection** from GPS coordinates using geocoding APIs
+- **Different H3 hexagon resolutions**: 10m for congestion, 50m for road damage
+- **Detailed vehicle composition**: Stores both percentages and raw CV output
+- **Optimized for frontend queries**: One table per city per metric type
+
+📖 **See detailed documentation:**
+- [Setup Guide](SETUP_GUIDE.md) - Step-by-step configuration
+- [Changes Summary](CHANGES_SUMMARY.md) - Complete change log
+- [Architecture Guide](Documentations/CITY_BASED_DYNAMODB_ARCHITECTURE.md) - Full technical details
+- [Quick Reference](QUICK_REFERENCE.md) - Cheat sheet
 
 ## Architecture
 

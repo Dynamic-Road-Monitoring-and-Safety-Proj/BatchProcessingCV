@@ -109,7 +109,9 @@ class TableSchema:
             'last_updated': '',  # ISO timestamp
             'location': {
                 'lat': 0.0,
-                'lon': 0.0
+                'lon': 0.0,
+                'city': '',
+                'state': ''
             }
         }
     
@@ -130,6 +132,17 @@ class TableSchema:
                 'medium': 0.0,
                 'heavy': 0.0
             },
+            'vehicle_detailed': {  # All 9 classes from CV model
+                'car': 0,
+                'motorcycle': 0,
+                'bicycle': 0,
+                'cycle_rickshaw': 0,
+                'auto_rickshaw': 0,
+                'e_rickshaw': 0,
+                'bus': 0,
+                'truck': 0,
+                'tractor': 0
+            },
             'road_name': '',
             'peak_hour_flag': False,
             'congestion_level': '',  # "high" | "medium" | "low"
@@ -138,7 +151,9 @@ class TableSchema:
             'last_updated': '',  # ISO timestamp
             'location': {
                 'lat': 0.0,
-                'lon': 0.0
+                'lon': 0.0,
+                'city': '',
+                'state': ''
             }
         }
     
