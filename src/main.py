@@ -64,6 +64,8 @@ class BatchProcessor:
         if self.preferences.enable_video_annotation:
             self.video_annotator = VideoAnnotator(self.preferences.annotation_settings)
             logger.info("Video annotation enabled")
+        else:
+            logger.info("Video annotation disabled")
         
         # Initialize processors
         self.video_processor = VideoProcessor(self.proc_config)
@@ -226,6 +228,9 @@ class BatchProcessor:
             # Original video S3 key
             original_s3_key = f"videos/{date_str}/{device_id}/{video_name}"
             
+            # Create annotated video filename with _annotated suffix
+            annotated_video_name = video_name.replace('.mp4', '_annotated.mp4')
+            
             # Create annotated video if enabled
             annotated_video_url = None
             if self.video_annotator is not None and stored_frames:
@@ -241,25 +246,25 @@ class BatchProcessor:
                 )
                 
                 if result_path:
-                    # Replace original video in S3 with annotated version
-                    if self.preferences.replace_original_video:
-                        # Upload to same location as original, replacing it
-                        annotated_video_url = self.s3.upload_file(result_path, original_s3_key)
-                        logger.info(f"Replaced original video with annotated version: {annotated_video_url}")
-                    else:
-                        # Upload to separate annotated folder
-                        s3_key = f"videos/{date_str}/{device_id}/annotated/{video_name}"
-                        annotated_video_url = self.s3.upload_file(result_path, s3_key)
-                        logger.info(f"Uploaded annotated video to: {annotated_video_url}")
+                    # Upload annotated video with _annotated suffix in filename
+                    s3_key = f"videos/{date_str}/{device_id}/{annotated_video_name}"
+                    annotated_video_url = self.s3.upload_file(result_path, s3_key)
+                    logger.info(f"Uploaded annotated video to: {annotated_video_url}")
                     
                     # Clean up local annotated file
                     try:
                         os.remove(result_path)
                     except:
                         pass
+                else:
+                    logger.warning(f"Failed to create annotated video for {video_name}")
                 
                 # Free memory from stored frames
                 stored_frames.clear()
+            elif self.video_annotator is None:
+                logger.debug(f"Video annotation skipped - annotator not enabled")
+            elif not stored_frames:
+                logger.warning(f"Video annotation skipped - no frames stored")
             
             # Create event result with enhanced metadata
             timestamp = datetime.utcnow().isoformat()
