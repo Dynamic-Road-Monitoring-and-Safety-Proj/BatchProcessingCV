@@ -103,7 +103,7 @@ class VideoAnnotator:
         frame_results: List[Dict[str, Any]],
         output_path: str,
         fps: float = 4.0,
-        codec: str = "mp4v"
+        codec: str = "avc1"  # H.264 for browser compatibility
     ) -> Optional[str]:
         """
         Create an annotated video from frames and detection results.
@@ -113,7 +113,7 @@ class VideoAnnotator:
             frame_results: List of detection results per frame
             output_path: Path to save annotated video
             fps: Output video FPS
-            codec: Video codec (mp4v, XVID, etc.)
+            codec: Video codec (avc1/H.264 recommended for web, mp4v as fallback)
             
         Returns:
             Path to annotated video or None if failed
@@ -126,13 +126,28 @@ class VideoAnnotator:
             # Get frame dimensions
             height, width = frames[0][1].shape[:2]
             
-            # Create video writer
+            # Try preferred codec first, fallback to mp4v if not available
             fourcc = cv2.VideoWriter_fourcc(*codec)
             out = cv2.VideoWriter(output_path, fourcc, fps, (width, height))
             
+            # If preferred codec fails, try fallback codecs
             if not out.isOpened():
-                logger.error(f"Failed to open video writer for {output_path}")
+                fallback_codecs = ['avc1', 'H264', 'X264', 'mp4v']
+                for fallback in fallback_codecs:
+                    if fallback == codec:
+                        continue
+                    logger.warning(f"Codec {codec} not available, trying {fallback}")
+                    fourcc = cv2.VideoWriter_fourcc(*fallback)
+                    out = cv2.VideoWriter(output_path, fourcc, fps, (width, height))
+                    if out.isOpened():
+                        codec = fallback
+                        break
+            
+            if not out.isOpened():
+                logger.error(f"Failed to open video writer for {output_path} - no compatible codec found")
                 return None
+            
+            logger.info(f"Creating annotated video with codec: {codec}")
             
             # Create a mapping of frame_num to results
             results_map = {}

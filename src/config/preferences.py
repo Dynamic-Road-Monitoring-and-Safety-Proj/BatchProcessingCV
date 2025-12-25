@@ -33,7 +33,7 @@ class PreferencesManager:
         },
         "output_settings": {
             "annotated_video_format": "mp4",
-            "video_codec": "mp4v",
+            "video_codec": "avc1",  # H.264 codec for browser compatibility
             "fps": 4
         },
         "processing_settings": {
