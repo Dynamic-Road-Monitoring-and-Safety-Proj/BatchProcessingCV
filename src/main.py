@@ -251,6 +251,13 @@ class BatchProcessor:
                     annotated_video_url = self.s3.upload_file(result_path, s3_key)
                     logger.info(f"Uploaded annotated video to: {annotated_video_url}")
                     
+                    # Delete original video from S3 after successful upload of annotated version
+                    if annotated_video_url:
+                        if self.s3.delete_object(original_s3_key):
+                            logger.info(f"Deleted original video from S3: {original_s3_key}")
+                        else:
+                            logger.warning(f"Failed to delete original video: {original_s3_key}")
+                    
                     # Clean up local annotated file
                     try:
                         os.remove(result_path)
