@@ -293,7 +293,7 @@ class BatchProcessor:
             logger.error(f"Error processing video {video_path}: {e}", exc_info=True)
             return None
     
-    def process_device(self, date_str: str, device_id: str) -> bool:
+    def process_device(self, date_str: str, device_id: str) -> Dict[str, int]:
         """
         Process all videos for a specific device on a specific date.
         
@@ -302,9 +302,10 @@ class BatchProcessor:
             device_id: Device ID
             
         Returns:
-            True if successful
+            Dict with 'processed', 'skipped', and 'failed' counts
         """
         logger.info(f"Processing device: {device_id} for date: {date_str}")
+        stats = {'processed': 0, 'skipped': 0, 'failed': 0}
         
         try:
             # Get CSV file
@@ -313,7 +314,8 @@ class BatchProcessor:
             
             if not csv_objects:
                 logger.error(f"No CSV file found for device {device_id}")
-                return False
+                stats['failed'] = 1
+                return stats
             
             csv_key = csv_objects[0]['key']
             csv_local_path = self.storage.get_csv_path(date_str, device_id, os.path.basename(csv_key))
@@ -325,7 +327,8 @@ class BatchProcessor:
             csv_data = self.sensor_analyzer.analyze_sensor_data(csv_local_path)
             if not csv_data:
                 logger.error(f"Failed to analyze CSV data for device {device_id}")
-                return False
+                stats['failed'] = 1
+                return stats
             
             # Get all videos
             video_prefix = f"videos/{date_str}/{device_id}/"
@@ -333,7 +336,7 @@ class BatchProcessor:
             
             if not video_objects:
                 logger.warning(f"No videos found for device {device_id}")
-                return True
+                return stats
             
             # Filter unprocessed videos using DynamoDB
             video_names = [v['name'] for v in video_objects]
@@ -341,10 +344,12 @@ class BatchProcessor:
                 self.processed_videos_table, device_id, date_str
             )
             unprocessed_videos = [v for v in video_names if v not in processed_videos]
+            skipped_count = len(video_names) - len(unprocessed_videos)
+            stats['skipped'] = skipped_count
             
             if not unprocessed_videos:
-                logger.info(f"All videos already processed for device {device_id}")
-                return True
+                logger.info(f"All {skipped_count} videos already processed for device {device_id} (skipped)")
+                return stats
             
             # Process each video
             all_events = []
@@ -352,6 +357,7 @@ class BatchProcessor:
                 # Find video object
                 video_obj = next((v for v in video_objects if v['name'] == video_name), None)
                 if not video_obj:
+                    stats['failed'] += 1
                     continue
                 
                 # Download video
@@ -376,10 +382,12 @@ class BatchProcessor:
                         self.db.mark_video_processed(
                             self.processed_videos_table, device_id, date_str, video_name
                         )
+                        stats['processed'] += 1
                     else:
-                        logger.warning(
-                            f"Skipped marking processed for {video_name} because upload failed"
-                        )
+                        logger.warning(f"Upload failed for {video_name}, will retry next run")
+                        stats['failed'] += 1
+                else:
+                    stats['failed'] += 1
                 
                 # Clean up video file
                 self.storage.delete_file(video_local_path)
@@ -406,12 +414,13 @@ class BatchProcessor:
             # Clean up CSV
             self.storage.delete_file(csv_local_path)
             
-            logger.info(f"Device {device_id} processing complete")
-            return True
+            logger.info(f"Device {device_id} complete: {stats['processed']} processed, {stats['skipped']} skipped, {stats['failed']} failed")
+            return stats
             
         except Exception as e:
             logger.error(f"Error processing device {device_id}: {e}", exc_info=True)
-            return False
+            stats['failed'] += 1
+            return stats
     
     def upload_to_dynamodb(self, event_result: Dict[str, Any], date_str: str) -> bool:
         """
@@ -562,7 +571,7 @@ class BatchProcessor:
             logger.error(f"[ERROR] DynamoDB upload failed: {e}", exc_info=True)
             return False
     
-    def process_date(self, date_str: str) -> bool:
+    def process_date(self, date_str: str) -> Dict[str, int]:
         """
         Process all devices for a specific date.
         
@@ -570,9 +579,10 @@ class BatchProcessor:
             date_str: Date string in dd-mm-yyyy format
             
         Returns:
-            True if successful
+            Dict with 'processed', 'skipped', and 'failed' counts
         """
         logger.info(f"Processing date: {date_str}")
+        totals = {'processed': 0, 'skipped': 0, 'failed': 0}
         
         try:
             # Get all devices for this date
@@ -580,29 +590,27 @@ class BatchProcessor:
             
             if not devices:
                 logger.warning(f"No devices found for date {date_str}")
-                return True
+                return totals
             
             logger.info(f"Found {len(devices)} devices for date {date_str}")
             
-            all_success = True
             for device_id in devices:
-                success = self.process_device(date_str, device_id)
-                if not success:
-                    all_success = False
+                stats = self.process_device(date_str, device_id)
+                totals['processed'] += stats['processed']
+                totals['skipped'] += stats['skipped']
+                totals['failed'] += stats['failed']
             
-            if all_success:
-                logger.info(f"Date {date_str} processing complete")
-            else:
-                logger.warning(f"Date {date_str} had some failures")
+            logger.info(f"Date {date_str} complete: {totals['processed']} processed, {totals['skipped']} skipped, {totals['failed']} failed")
             
             # Clean up date files
             self.storage.cleanup_date_files(date_str)
             
-            return all_success
+            return totals
             
         except Exception as e:
             logger.error(f"Error processing date {date_str}: {e}", exc_info=True)
-            return False
+            totals['failed'] += 1
+            return totals
     
     def run(self) -> bool:
         """
@@ -627,25 +635,24 @@ class BatchProcessor:
             
             logger.info(f"Found {len(dates)} dates to process")
             
-            # Process each date
-            processed = 0
-            failed = 0
+            # Process each date and aggregate stats
+            totals = {'processed': 0, 'skipped': 0, 'failed': 0}
             
             for date_str in dates:
-                success = self.process_date(date_str)
-                if success:
-                    processed += 1
-                else:
-                    failed += 1
+                stats = self.process_date(date_str)
+                totals['processed'] += stats['processed']
+                totals['skipped'] += stats['skipped']
+                totals['failed'] += stats['failed']
             
             # Print summary
             logger.info("=" * 80)
             logger.info("Pipeline Complete")
-            logger.info(f"  Processed: {processed}")
-            logger.info(f"  Failed: {failed}")
+            logger.info(f"  Processed: {totals['processed']} videos")
+            logger.info(f"  Skipped:   {totals['skipped']} videos (already processed)")
+            logger.info(f"  Failed:    {totals['failed']} videos")
             logger.info("=" * 80)
             
-            return failed == 0
+            return totals['failed'] == 0
             
         except Exception as e:
             logger.exception(f"Fatal error in pipeline: {e}")
