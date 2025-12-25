@@ -20,7 +20,7 @@ class PreferencesManager:
     """Manages preferences loaded from S3 bucket root."""
     
     DEFAULT_PREFERENCES = {
-        "enable_video_annotation": False,
+        "enable_video_annotation": True,
         "annotation_settings": {
             "draw_vehicle_boxes": True,
             "draw_damage_boxes": True,
@@ -89,7 +89,12 @@ class PreferencesManager:
     @property
     def enable_video_annotation(self) -> bool:
         """Check if video annotation is enabled."""
-        return self.preferences.get("enable_video_annotation", False)
+        return self.preferences.get("enable_video_annotation", True)
+    
+    @property
+    def replace_original_video(self) -> bool:
+        """Check if original video should be replaced with annotated version."""
+        return self.preferences.get("replace_original_video", True)
     
     @property
     def annotation_settings(self) -> Dict[str, Any]:

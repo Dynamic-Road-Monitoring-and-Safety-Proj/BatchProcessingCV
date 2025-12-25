@@ -223,6 +223,9 @@ class BatchProcessor:
             # Calculate video metadata
             video_duration_seconds = total_frames_processed / 4.0  # fps=4
             
+            # Original video S3 key
+            original_s3_key = f"videos/{date_str}/{device_id}/{video_name}"
+            
             # Create annotated video if enabled
             annotated_video_url = None
             if self.video_annotator is not None and stored_frames:
@@ -238,10 +241,16 @@ class BatchProcessor:
                 )
                 
                 if result_path:
-                    # Upload annotated video to S3
-                    s3_key = f"videos/{date_str}/{device_id}/annotated/{video_name.replace('.mp4', '_annotated.mp4')}"
-                    annotated_video_url = self.s3.upload_file(result_path, s3_key)
-                    logger.info(f"Uploaded annotated video to: {annotated_video_url}")
+                    # Replace original video in S3 with annotated version
+                    if self.preferences.replace_original_video:
+                        # Upload to same location as original, replacing it
+                        annotated_video_url = self.s3.upload_file(result_path, original_s3_key)
+                        logger.info(f"Replaced original video with annotated version: {annotated_video_url}")
+                    else:
+                        # Upload to separate annotated folder
+                        s3_key = f"videos/{date_str}/{device_id}/annotated/{video_name}"
+                        annotated_video_url = self.s3.upload_file(result_path, s3_key)
+                        logger.info(f"Uploaded annotated video to: {annotated_video_url}")
                     
                     # Clean up local annotated file
                     try:
@@ -255,8 +264,8 @@ class BatchProcessor:
             # Create event result with enhanced metadata
             timestamp = datetime.utcnow().isoformat()
             
-            # Determine video URL for DynamoDB (use annotated if available)
-            video_url = annotated_video_url if annotated_video_url else self.s3.get_s3_uri(f"videos/{date_str}/{device_id}/videos/{video_name}")
+            # Video URL for DynamoDB (use annotated if available, else original)
+            video_url = annotated_video_url if annotated_video_url else self.s3.get_s3_uri(original_s3_key)
             
             event_result = {
                 'event_id': f"{device_id}_{timestamp}",
