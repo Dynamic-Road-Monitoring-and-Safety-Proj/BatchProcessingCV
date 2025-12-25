@@ -13,6 +13,7 @@ from pathlib import Path
 logger = logging.getLogger(__name__)
 
 # Define dtype mapping for CSV columns to reduce memory and speed parsing
+# Use float types for columns that might have NA values (integers can't have NaN in pandas)
 CSV_DTYPES = {
     'gyroscope_x': 'float32',
     'gyroscope_y': 'float32',
@@ -23,8 +24,8 @@ CSV_DTYPES = {
     'lat': 'float64',
     'lon': 'float64',
     'velocity': 'float32',
-    'Pothole_flag': 'int8',
-    'Pothole': 'int8',
+    'Pothole_flag': 'float32',  # Use float to handle NA values
+    'Pothole': 'float32',  # Use float to handle NA values
 }
 
 
@@ -179,14 +180,21 @@ class EventMerger:
             # Build dtype dict for columns that exist
             use_dtypes = {k: v for k, v in CSV_DTYPES.items() if k in cols}
             
-            # Read full CSV with dtypes
+            # Read full CSV with dtypes, handle NA values gracefully
             df = pd.read_csv(
                 csv_path,
                 dtype=use_dtypes,
-                low_memory=True
+                low_memory=True,
+                na_values=['', 'NA', 'N/A', 'null', 'NULL', 'None'],
+                on_bad_lines='skip' if pd.__version__ >= '1.3.0' else None
             )
             
             logger.info(f"Loaded CSV with {len(df)} rows")
+            
+            # Fill missing lat/lon with forward-fill then backward-fill (nearest valid value)
+            if 'lat' in df.columns and 'lon' in df.columns:
+                df['lat'] = df['lat'].ffill().bfill()
+                df['lon'] = df['lon'].ffill().bfill()
             
             # Parse timestamps vectorized
             if 'Time' in df.columns:
@@ -236,12 +244,13 @@ class EventMerger:
                 return events
             
             # Vectorized transition detection (0 -> 1)
-            flag_values = df[pothole_col].values
+            # Fill NaN with 0 for comparison, convert to int-like comparison
+            flag_values = df[pothole_col].fillna(0).values
             prev_flag = np.roll(flag_values, 1)
             prev_flag[0] = 0  # First element has no previous
             
-            # Find transitions using numpy boolean indexing
-            transition_mask = (prev_flag == 0) & (flag_values == 1)
+            # Find transitions using numpy boolean indexing (treat >= 0.5 as 1)
+            transition_mask = (prev_flag < 0.5) & (flag_values >= 0.5)
             trigger_indices = np.where(transition_mask)[0]
             
             # Extract event data
@@ -345,11 +354,15 @@ class EventMerger:
                 'accel_magnitude_std': float(np.std(accel_magnitude))
             }
             
-            # GPS and velocity
+            # GPS and velocity - handle NaN values with fallback
+            lat_values = window_df['lat'].dropna()
+            lon_values = window_df['lon'].dropna()
+            velocity_values = window_df['velocity'].dropna()
+            
             location_metrics = {
-                'lat_avg': float(window_df['lat'].mean()),
-                'lon_avg': float(window_df['lon'].mean()),
-                'velocity_avg': float(window_df['velocity'].mean())
+                'lat_avg': float(lat_values.mean()) if len(lat_values) > 0 else 0.0,
+                'lon_avg': float(lon_values.mean()) if len(lon_values) > 0 else 0.0,
+                'velocity_avg': float(velocity_values.mean()) if len(velocity_values) > 0 else 0.0
             }
             
             # Combine all metrics

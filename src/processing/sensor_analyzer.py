@@ -48,7 +48,14 @@ class SensorAnalyzer:
         try:
             # Use python engine with sep=None to auto-detect separators and tolerate stray whitespace.
             # Skip bad lines instead of failing the whole pipeline on noisy CSVs.
-            df = pd.read_csv(csv_path, sep=None, engine='python', on_bad_lines='skip')
+            # Use na_values to handle common NA representations
+            df = pd.read_csv(
+                csv_path, 
+                sep=None, 
+                engine='python', 
+                on_bad_lines='skip',
+                na_values=['', 'NA', 'N/A', 'null', 'NULL', 'None']
+            )
             
             # Check if this is the new format (Time, SensorType/SensorTyp, Value1, etc.)
             # Handle both full and truncated column names
@@ -356,8 +363,18 @@ class SensorAnalyzer:
             ride_comfort_score = self.calculate_ride_comfort_score(sensor_metrics_dict)
             
             # Get location data (use median for representative location)
+            # Fill missing lat/lon with nearest valid values first
+            df['lat'] = df['lat'].ffill().bfill()
+            df['lon'] = df['lon'].ffill().bfill()
+            
             lat = df['lat'].median()
             lon = df['lon'].median()
+            
+            # Handle case where all lat/lon are NaN
+            if pd.isna(lat) or pd.isna(lon):
+                logger.warning("All lat/lon values are missing, using 0.0")
+                lat = 0.0
+                lon = 0.0
             
             metrics = {
                 'sensor_averages': {
@@ -409,3 +426,52 @@ class SensorAnalyzer:
         """
         mask = (df['timestamp'] >= start_time) & (df['timestamp'] <= end_time)
         return df[mask]
+    
+    def get_location_at_timestamp(
+        self,
+        df: pd.DataFrame,
+        target_time: datetime,
+        tolerance_seconds: float = 5.0
+    ) -> Tuple[float, float]:
+        """
+        Get lat/lon for a specific timestamp with fallback to nearest valid value.
+        
+        Args:
+            df: DataFrame with timestamp, lat, lon columns
+            target_time: Target timestamp to find location for
+            tolerance_seconds: Max time difference to search for valid location
+            
+        Returns:
+            Tuple of (lat, lon), returns (0.0, 0.0) if not found
+        """
+        try:
+            if df is None or len(df) == 0:
+                return (0.0, 0.0)
+            
+            # Ensure lat/lon have no NaN by forward/backward fill
+            df_filled = df.copy()
+            df_filled['lat'] = df_filled['lat'].ffill().bfill()
+            df_filled['lon'] = df_filled['lon'].ffill().bfill()
+            
+            # Find the closest timestamp
+            if 'timestamp' not in df_filled.columns:
+                # Use median if no timestamp
+                return (float(df_filled['lat'].median()), float(df_filled['lon'].median()))
+            
+            # Calculate time differences
+            time_diffs = (df_filled['timestamp'] - target_time).abs()
+            min_idx = time_diffs.idxmin()
+            min_diff = time_diffs[min_idx].total_seconds()
+            
+            if min_diff <= tolerance_seconds:
+                lat = df_filled.loc[min_idx, 'lat']
+                lon = df_filled.loc[min_idx, 'lon']
+                return (float(lat), float(lon))
+            else:
+                # Fallback to median if no close timestamp found
+                logger.warning(f"No location within {tolerance_seconds}s of {target_time}, using median")
+                return (float(df_filled['lat'].median()), float(df_filled['lon'].median()))
+                
+        except Exception as e:
+            logger.error(f"Error getting location at timestamp: {e}")
+            return (0.0, 0.0)
