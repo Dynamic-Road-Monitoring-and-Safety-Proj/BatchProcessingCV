@@ -69,6 +69,7 @@ class ProcessingConfig:
     # Resolution 10: ~66m edge, ~0.015 km² area (congestion)
     # Resolution 11: ~25m edge, ~0.002 km² area
     # Resolution 12: ~9m edge, ~0.0003 km² area (precise congestion)
+    h3_resolution: int = 12  # General default H3 resolution
     h3_resolution_congestion: int = 12  # ~10m radius for precise traffic monitoring
     h3_resolution_damage: int = 10  # ~50m radius for road damage aggregation
     
@@ -124,6 +125,7 @@ class ProcessingConfig:
         config.use_gpu = os.environ.get('USE_GPU', 'true').lower() == 'true'
         config.batch_size = int(os.environ.get('BATCH_SIZE', str(config.batch_size)))
         config.frame_skip = int(os.environ.get('FRAME_SKIP', str(config.frame_skip)))
+        config.h3_resolution = int(os.environ.get('H3_RESOLUTION', str(config.h3_resolution)))
         config.h3_resolution_congestion = int(os.environ.get('H3_RESOLUTION_CONGESTION', str(config.h3_resolution_congestion)))
         config.h3_resolution_damage = int(os.environ.get('H3_RESOLUTION_DAMAGE', str(config.h3_resolution_damage)))
         config.max_workers = int(os.environ.get('MAX_WORKERS', str(config.max_workers)))
