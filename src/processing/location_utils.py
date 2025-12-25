@@ -43,20 +43,22 @@ class LocationUtils:
         
         logger.info(f"LocationUtils initialized with H3 resolution {self.h3_resolution}")
     
-    def lat_lon_to_h3(self, lat: float, lon: float) -> str:
+    def lat_lon_to_h3(self, lat: float, lon: float, resolution: int = None) -> str:
         """
         Convert latitude/longitude to H3 hexagon ID.
         
         Args:
             lat: Latitude
             lon: Longitude
+            resolution: H3 resolution (0-15). If None, uses default from config.
             
         Returns:
             H3 hexagon ID string
         """
         try:
+            res = resolution if resolution is not None else self.h3_resolution
             # h3 v4 uses latlng_to_cell instead of geo_to_h3
-            hex_id = h3.latlng_to_cell(lat, lon, self.h3_resolution)
+            hex_id = h3.latlng_to_cell(lat, lon, res)
             return hex_id
         except Exception as e:
             logger.error(f"Error converting lat/lon to H3: {e}")

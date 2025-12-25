@@ -308,13 +308,34 @@ class BatchProcessor:
         stats = {'processed': 0, 'skipped': 0, 'failed': 0}
         
         try:
-            # Get CSV file
+            # Get all videos FIRST (fast S3 list operation)
+            video_prefix = f"videos/{date_str}/{device_id}/"
+            video_objects = self.s3.list_objects(video_prefix, extension='.mp4')
+            
+            if not video_objects:
+                logger.warning(f"No videos found for device {device_id}")
+                return stats
+            
+            # Check which videos are already processed BEFORE downloading CSV
+            video_names = [v['name'] for v in video_objects]
+            processed_videos = self.db.get_processed_videos_for_device(
+                self.processed_videos_table, device_id, date_str
+            )
+            unprocessed_videos = [v for v in video_names if v not in processed_videos]
+            skipped_count = len(video_names) - len(unprocessed_videos)
+            stats['skipped'] = skipped_count
+            
+            if not unprocessed_videos:
+                logger.info(f"All {skipped_count} videos already processed for device {device_id} (skipped)")
+                return stats
+            
+            # Only download and process CSV if there are unprocessed videos
             csv_prefix = f"csv/{date_str}/{device_id}/"
             csv_objects = self.s3.list_objects(csv_prefix, extension='.csv')
             
             if not csv_objects:
                 logger.error(f"No CSV file found for device {device_id}")
-                stats['failed'] = 1
+                stats['failed'] = len(unprocessed_videos)
                 return stats
             
             csv_key = csv_objects[0]['key']
@@ -327,28 +348,7 @@ class BatchProcessor:
             csv_data = self.sensor_analyzer.analyze_sensor_data(csv_local_path)
             if not csv_data:
                 logger.error(f"Failed to analyze CSV data for device {device_id}")
-                stats['failed'] = 1
-                return stats
-            
-            # Get all videos
-            video_prefix = f"videos/{date_str}/{device_id}/"
-            video_objects = self.s3.list_objects(video_prefix, extension='.mp4')
-            
-            if not video_objects:
-                logger.warning(f"No videos found for device {device_id}")
-                return stats
-            
-            # Filter unprocessed videos using DynamoDB
-            video_names = [v['name'] for v in video_objects]
-            processed_videos = self.db.get_processed_videos_for_device(
-                self.processed_videos_table, device_id, date_str
-            )
-            unprocessed_videos = [v for v in video_names if v not in processed_videos]
-            skipped_count = len(video_names) - len(unprocessed_videos)
-            stats['skipped'] = skipped_count
-            
-            if not unprocessed_videos:
-                logger.info(f"All {skipped_count} videos already processed for device {device_id} (skipped)")
+                stats['failed'] = len(unprocessed_videos)
                 return stats
             
             # Process each video
