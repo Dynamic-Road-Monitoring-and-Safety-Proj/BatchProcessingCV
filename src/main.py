@@ -337,8 +337,19 @@ class BatchProcessor:
                 logger.warning(f"No videos found for device {device_id}")
                 return stats
             
+            # Filter out already-annotated videos (they have '_annotated' in the name)
+            # We only want to process original videos
+            original_videos = [v for v in video_objects if '_annotated' not in v['name']]
+            annotated_count = len(video_objects) - len(original_videos)
+            if annotated_count > 0:
+                logger.info(f"Ignoring {annotated_count} already-annotated videos")
+            
+            if not original_videos:
+                logger.info(f"No original videos to process for device {device_id} (all are annotated)")
+                return stats
+            
             # Check which videos are already processed BEFORE downloading CSV
-            video_names = [v['name'] for v in video_objects]
+            video_names = [v['name'] for v in original_videos]
             processed_videos = self.db.get_processed_videos_for_device(
                 self.processed_videos_table, device_id, date_str
             )
@@ -376,7 +387,7 @@ class BatchProcessor:
             all_events = []
             for video_name in unprocessed_videos:
                 # Find video object
-                video_obj = next((v for v in video_objects if v['name'] == video_name), None)
+                video_obj = next((v for v in original_videos if v['name'] == video_name), None)
                 if not video_obj:
                     stats['failed'] += 1
                     continue

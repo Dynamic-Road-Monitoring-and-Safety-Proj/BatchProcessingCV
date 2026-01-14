@@ -43,10 +43,26 @@ class EventMerger:
         self._csv_cache: Dict[str, pd.DataFrame] = {}  # Cache parsed CSVs
         logger.info(f"EventMerger initialized with {event_window_seconds * 2}s event window")
     
+    @staticmethod
+    def get_base_video_name(video_filename: str) -> str:
+        """
+        Get the base video filename without any _annotated suffixes.
+        
+        Args:
+            video_filename: Video filename (may contain _annotated suffixes)
+            
+        Returns:
+            Base filename without _annotated suffixes
+        """
+        name = video_filename
+        while '_annotated' in name:
+            name = name.replace('_annotated', '')
+        return name
+    
     def extract_video_timestamp(self, video_filename: str) -> Optional[datetime]:
         """
         Extract timestamp from video filename.
-        Expected format: YYYY-MM-DD_HH-MM-SS.mp4
+        Expected format: YYYY-MM-DD_HH-MM-SS.mp4 (or with _annotated suffix)
         
         Args:
             video_filename: Name of video file
@@ -58,8 +74,18 @@ class EventMerger:
             # Extract the date and time part (remove extension)
             name_without_ext = Path(video_filename).stem
             
+            # Strip any _annotated suffixes (handle multiple)
+            while '_annotated' in name_without_ext:
+                name_without_ext = name_without_ext.replace('_annotated', '')
+            
             # Format: YYYY-MM-DD_HH-MM-SS
-            date_str, time_str = name_without_ext.split('_')
+            parts = name_without_ext.split('_')
+            if len(parts) < 2:
+                logger.error(f"Invalid filename format: {video_filename}")
+                return None
+            
+            date_str = parts[0]
+            time_str = parts[1]
             
             # Parse date
             year, month, day = map(int, date_str.split('-'))
