@@ -337,12 +337,20 @@ class BatchProcessor:
                 logger.warning(f"No videos found for device {device_id}")
                 return stats
             
-            # Filter out already-annotated videos (they have '_annotated' in the name)
-            # We only want to process original videos
-            original_videos = [v for v in video_objects if '_annotated' not in v['name']]
-            annotated_count = len(video_objects) - len(original_videos)
-            if annotated_count > 0:
-                logger.info(f"Ignoring {annotated_count} already-annotated videos")
+            # Filter out:
+            # 1. Already-annotated videos (contain '_annotated')
+            # 2. Trashed files (start with '.trashed-' or '.')
+            # 3. Hidden files (start with '.')
+            # We only want to process original, non-trashed videos
+            original_videos = [
+                v for v in video_objects 
+                if '_annotated' not in v['name'] 
+                and not v['name'].startswith('.trashed-')
+                and not v['name'].startswith('.')
+            ]
+            skipped_videos_count = len(video_objects) - len(original_videos)
+            if skipped_videos_count > 0:
+                logger.info(f"Ignoring {skipped_videos_count} videos (annotated/trashed/hidden)")
             
             if not original_videos:
                 logger.info(f"No original videos to process for device {device_id} (all are annotated)")
