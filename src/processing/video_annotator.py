@@ -103,7 +103,7 @@ class VideoAnnotator:
         frame_results: List[Dict[str, Any]],
         output_path: str,
         fps: float = 4.0,
-        codec: str = "avc1"  # H.264 for browser compatibility
+        codec: str = "mp4v"  # mp4v is widely available; H.264 often missing in Docker
     ) -> Optional[str]:
         """
         Create an annotated video from frames and detection results.
@@ -113,7 +113,7 @@ class VideoAnnotator:
             frame_results: List of detection results per frame
             output_path: Path to save annotated video
             fps: Output video FPS
-            codec: Video codec (avc1/H.264 recommended for web, mp4v as fallback)
+            codec: Video codec (mp4v recommended for compatibility, avc1/H.264 for web browsers)
             
         Returns:
             Path to annotated video or None if failed
@@ -126,13 +126,13 @@ class VideoAnnotator:
             # Get frame dimensions
             height, width = frames[0][1].shape[:2]
             
-            # Try preferred codec first, fallback to mp4v if not available
+            # Try preferred codec first, fallback to alternatives if not available
             fourcc = cv2.VideoWriter_fourcc(*codec)
             out = cv2.VideoWriter(output_path, fourcc, fps, (width, height))
             
-            # If preferred codec fails, try fallback codecs
+            # If preferred codec fails, try fallback codecs (mp4v first as most compatible)
             if not out.isOpened():
-                fallback_codecs = ['avc1', 'H264', 'X264', 'mp4v']
+                fallback_codecs = ['mp4v', 'XVID', 'MJPG']
                 for fallback in fallback_codecs:
                     if fallback == codec:
                         continue

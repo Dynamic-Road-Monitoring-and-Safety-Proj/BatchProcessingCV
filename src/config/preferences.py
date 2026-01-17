@@ -33,7 +33,7 @@ class PreferencesManager:
         },
         "output_settings": {
             "annotated_video_format": "mp4",
-            "video_codec": "avc1",  # H.264 codec for browser compatibility
+            "video_codec": "mp4v",  # mp4v is widely available; avc1/H.264 often unavailable in Docker
             "fps": 4
         },
         "processing_settings": {
