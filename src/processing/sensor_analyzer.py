@@ -97,6 +97,8 @@ class SensorAnalyzer:
     def _transform_new_format(self, df: pd.DataFrame, sensor_type_col: str = 'SensorType') -> Optional[pd.DataFrame]:
         """
         Transform new CSV format to expected format.
+        New format: Time, SensorType, Value1, Value2, Value3, Latitude, Longitude, Speed, Pothole
+        Expected: timestamp, lat, lon, velocity, accelerometer_x/y/z, gyroscope_x/y/z, Pothole_flag
         
         Args:
             df: DataFrame with new format columns
@@ -106,51 +108,93 @@ class SensorAnalyzer:
             Transformed DataFrame or None if error
         """
         try:
-            # Create a list to hold transformed rows
-            transformed_rows = []
+            logger.info(f"Transforming new CSV format with {len(df)} rows, sensor_type_col={sensor_type_col}")
             
-            # Group by Time to get accelerometer and gyroscope readings together
-            for time_val, group in df.groupby('Time'):
-                row_data = {}
-                
-                # Extract sensor readings
-                for _, row in group.iterrows():
-                    sensor_type = row[sensor_type_col]
-                    
-                    # Skip if sensor_type is NaN or not a string
-                    if pd.isna(sensor_type) or not isinstance(sensor_type, str):
-                        continue
-                    
-                    # Handle both full names and truncated names (e.g., 'Acceleron' for 'Accelerometer')
-                    if sensor_type.startswith('Accelero'):
-                        row_data['accelerometer_x'] = row['Value1']
-                        row_data['accelerometer_y'] = row['Value2']
-                        row_data['accelerometer_z'] = row['Value3']
-                    elif sensor_type.startswith('Gyro'):
-                        row_data['gyroscope_x'] = row['Value1']
-                        row_data['gyroscope_y'] = row['Value2']
-                        row_data['gyroscope_z'] = row['Value3']
-                    
-                    # Get common fields (same for all sensor types at same time)
-                    row_data['lat'] = row['Latitude']
-                    row_data['lon'] = row['Longitude']
-                    row_data['velocity'] = row.get('Speed', 0.0)
-                    row_data['timestamp'] = pd.to_datetime(time_val, format='%M:%S.%f', errors='coerce')
-                
-                # Only add if we have both accelerometer and gyroscope data
-                if all(k in row_data for k in ['accelerometer_x', 'gyroscope_x']):
-                    transformed_rows.append(row_data)
+            # Create separate dataframes for accelerometer and gyroscope
+            accel_mask = df[sensor_type_col].str.startswith('Accelero', na=False)
+            gyro_mask = df[sensor_type_col].str.startswith('Gyro', na=False)
             
-            if not transformed_rows:
-                logger.warning("No complete sensor readings found after transformation")
+            accel_df = df[accel_mask].copy()
+            gyro_df = df[gyro_mask].copy()
+            
+            logger.info(f"Found {len(accel_df)} accelerometer rows, {len(gyro_df)} gyroscope rows")
+            
+            if len(accel_df) == 0 and len(gyro_df) == 0:
+                logger.warning("No accelerometer or gyroscope data found")
                 return None
             
-            transformed_df = pd.DataFrame(transformed_rows)
-            logger.info(f"Transformed {len(transformed_df)} complete sensor readings")
-            return transformed_df
+            # Rename columns for accelerometer data
+            accel_df = accel_df.rename(columns={
+                'Value1': 'accelerometer_x',
+                'Value2': 'accelerometer_y', 
+                'Value3': 'accelerometer_z',
+                'Latitude': 'lat',
+                'Longitude': 'lon',
+                'Speed': 'velocity'
+            })
+            
+            # Rename columns for gyroscope data
+            gyro_df = gyro_df.rename(columns={
+                'Value1': 'gyroscope_x',
+                'Value2': 'gyroscope_y',
+                'Value3': 'gyroscope_z'
+            })
+            
+            # Parse timestamps - format is HH:MM:SS.mmm
+            # We'll keep as string for now and convert later with date context
+            accel_df['Time_str'] = accel_df['Time'].astype(str)
+            gyro_df['Time_str'] = gyro_df['Time'].astype(str)
+            
+            # Merge on Time to get complete rows with both sensor types
+            # Use outer join to keep all data, then forward/backward fill missing values
+            merged_df = pd.merge(
+                accel_df[['Time', 'Time_str', 'accelerometer_x', 'accelerometer_y', 'accelerometer_z', 'lat', 'lon', 'velocity', 'Pothole']],
+                gyro_df[['Time', 'gyroscope_x', 'gyroscope_y', 'gyroscope_z']],
+                on='Time',
+                how='outer'
+            )
+            
+            # Forward fill missing sensor values (gyro and accel readings come at slightly different times)
+            sensor_cols = ['accelerometer_x', 'accelerometer_y', 'accelerometer_z', 
+                          'gyroscope_x', 'gyroscope_y', 'gyroscope_z']
+            for col in sensor_cols:
+                if col in merged_df.columns:
+                    merged_df[col] = merged_df[col].ffill().bfill()
+            
+            # Forward fill location and velocity
+            for col in ['lat', 'lon', 'velocity']:
+                if col in merged_df.columns:
+                    merged_df[col] = merged_df[col].ffill().bfill()
+            
+            # Rename Pothole to Pothole_flag for consistency
+            if 'Pothole' in merged_df.columns:
+                merged_df['Pothole_flag'] = merged_df['Pothole'].fillna(0)
+            
+            # Keep Time column as 'timestamp' string (will be converted with date later)
+            merged_df['timestamp'] = merged_df['Time']
+            
+            # Drop rows with missing critical sensor data
+            required_cols = ['accelerometer_x', 'gyroscope_x']
+            merged_df = merged_df.dropna(subset=[c for c in required_cols if c in merged_df.columns])
+            
+            # Remove duplicates based on Time
+            merged_df = merged_df.drop_duplicates(subset=['Time'], keep='first')
+            
+            # Select and reorder final columns
+            final_cols = ['timestamp', 'lat', 'lon', 'velocity', 
+                         'accelerometer_x', 'accelerometer_y', 'accelerometer_z',
+                         'gyroscope_x', 'gyroscope_y', 'gyroscope_z', 'Pothole_flag']
+            final_cols = [c for c in final_cols if c in merged_df.columns]
+            
+            result_df = merged_df[final_cols].copy()
+            
+            logger.info(f"Transformed to {len(result_df)} complete sensor readings")
+            logger.info(f"Final columns: {list(result_df.columns)}")
+            
+            return result_df
             
         except Exception as e:
-            logger.error(f"Error transforming new format CSV: {e}")
+            logger.error(f"Error transforming new format CSV: {e}", exc_info=True)
             return None
     
     def calculate_roughness_index(self, df: pd.DataFrame) -> float:

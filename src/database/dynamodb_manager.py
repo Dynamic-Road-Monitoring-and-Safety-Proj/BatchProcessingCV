@@ -350,15 +350,16 @@ class DynamoDBManager:
             return False
     
     @retry_dynamodb_operation
-    def mark_video_processed(self, table_name: str, device_id: str, date_str: str, video_name: str) -> bool:
+    def mark_video_processed(self, table_name: str, device_id: str, date_str: str, video_name: str, status: str = 'processed') -> bool:
         """
-        Mark a video as processed.
+        Mark a video as processed or skipped.
         
         Args:
             table_name: Processed videos table name
             device_id: Device ID
             date_str: Date string (dd-mm-yyyy)
             video_name: Video filename
+            status: 'processed' or 'skipped' - skipped videos can be retried later
             
         Returns:
             True if successful
@@ -374,19 +375,58 @@ class DynamoDBManager:
                 'video_key': video_key,
                 'date': date_str,
                 'video_name': video_name,
+                'status': status,  # 'processed' or 'skipped'
                 'processed_at': datetime.utcnow().isoformat(),
                 'ttl': int((datetime.utcnow().timestamp()) + (365 * 24 * 60 * 60))  # 1 year TTL
             }
             
             table.put_item(Item=item)
-            logger.debug(f"Marked video processed: {device_id}/{video_key}")
+            logger.debug(f"Marked video {status}: {device_id}/{video_key}")
             return True
         except ClientError as e:
-            logger.error(f"Error marking video processed: {e}")
+            logger.error(f"Error marking video {status}: {e}")
             return False
     
     @retry_dynamodb_operation
-    def get_processed_videos_for_device(self, table_name: str, device_id: str, date_str: str) -> list:
+    def mark_video_skipped(self, table_name: str, device_id: str, date_str: str, video_name: str, reason: str = '') -> bool:
+        """
+        Mark a video as skipped (can be retried later).
+        
+        Args:
+            table_name: Processed videos table name
+            device_id: Device ID
+            date_str: Date string (dd-mm-yyyy)
+            video_name: Video filename
+            reason: Reason for skipping
+            
+        Returns:
+            True if successful
+        """
+        try:
+            from datetime import datetime
+            video_key = f"{device_id}#{video_name}"
+            table = self.dynamodb.Table(table_name)
+            
+            item = {
+                'device_id': device_id,
+                'video_key': video_key,
+                'date': date_str,
+                'video_name': video_name,
+                'status': 'skipped',
+                'skip_reason': reason,
+                'skipped_at': datetime.utcnow().isoformat(),
+                'ttl': int((datetime.utcnow().timestamp()) + (30 * 24 * 60 * 60))  # 30 day TTL for skipped (shorter)
+            }
+            
+            table.put_item(Item=item)
+            logger.info(f"Marked video skipped: {device_id}/{video_name} - {reason}")
+            return True
+        except ClientError as e:
+            logger.error(f"Error marking video skipped: {e}")
+            return False
+    
+    @retry_dynamodb_operation
+    def get_processed_videos_for_device(self, table_name: str, device_id: str, date_str: str, include_skipped: bool = False) -> list:
         """
         Get list of processed video names for a device on a specific date.
         
@@ -394,6 +434,7 @@ class DynamoDBManager:
             table_name: Processed videos table name
             device_id: Device ID
             date_str: Date string (dd-mm-yyyy)
+            include_skipped: If True, include skipped videos. If False, only return successfully processed.
             
         Returns:
             List of processed video names
@@ -410,7 +451,15 @@ class DynamoDBManager:
             )
             
             items = response.get('Items', [])
-            video_names = [item['video_name'] for item in items if 'video_name' in item]
+            # Filter by status - only return 'processed' by default (not 'skipped')
+            # Skipped videos should be retried
+            if include_skipped:
+                video_names = [item['video_name'] for item in items if 'video_name' in item]
+            else:
+                video_names = [
+                    item['video_name'] for item in items 
+                    if 'video_name' in item and item.get('status', 'processed') == 'processed'
+                ]
             return video_names
         except ClientError as e:
             if e.response['Error']['Code'] == 'ResourceNotFoundException':

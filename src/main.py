@@ -114,7 +114,7 @@ class BatchProcessor:
         csv_data: Dict[str, Any],
         date_str: str,
         device_id: str
-    ) -> Optional[Dict[str, Any]]:
+    ) -> tuple:
         """
         Process a single video file with optimized batch inference and streaming.
         Uses parallel model execution and temporal tracking for efficiency.
@@ -127,7 +127,10 @@ class BatchProcessor:
             device_id: Device ID
             
         Returns:
-            Processing results dictionary
+            Tuple of (result_dict, status_str) where status is 'success', 'skipped', or 'error'
+            - 'success': Video processed successfully, result_dict contains data
+            - 'skipped': Video skipped (no frames, invalid data), should be retried later
+            - 'error': Processing error, should be retried later
         """
         try:
             video_name = os.path.basename(video_path)
@@ -146,8 +149,8 @@ class BatchProcessor:
                     frame_area = self.video_processor.calculate_frame_area(frame)
                     break
                 if frame_area == 0:
-                    logger.warning(f"Could not determine frame area for {video_name}")
-                    return None
+                    logger.warning(f"Could not determine frame area for {video_name} - skipping")
+                    return (None, 'skipped', 'no_frame_area')
             
             # Determine if we need to store frames for annotation
             needs_annotation = self.video_annotator is not None
@@ -196,8 +199,8 @@ class BatchProcessor:
                 total_frames_processed += len(frame_batch)
             
             if total_frames_processed == 0:
-                logger.warning(f"No frames processed from {video_name}")
-                return None
+                logger.warning(f"No frames processed from {video_name} - skipping")
+                return (None, 'skipped', 'no_frames')
             
             # Aggregate metrics across frames
             aggregated_metrics = self._aggregate_metrics(vehicle_frame_results)
@@ -308,11 +311,11 @@ class BatchProcessor:
             }
             
             logger.info(f"Successfully processed video: {video_name} with {len(merged_events)} pothole events")
-            return event_result
+            return (event_result, 'success', None)
             
         except Exception as e:
             logger.error(f"Error processing video {video_path}: {e}", exc_info=True)
-            return None
+            return (None, 'error', str(e))
     
     def process_device(self, date_str: str, device_id: str) -> Dict[str, int]:
         """
@@ -405,7 +408,8 @@ class BatchProcessor:
                 self.s3.download_file(video_obj['key'], video_local_path)
                 
                 # Process video (pass CSV path for event merger)
-                event_result = self.process_video(
+                # Returns tuple: (result, status, reason)
+                event_result, status, reason = self.process_video(
                     video_local_path,
                     csv_local_path,
                     csv_data,
@@ -413,7 +417,7 @@ class BatchProcessor:
                     device_id
                 )
                 
-                if event_result:
+                if status == 'success' and event_result:
                     all_events.append(event_result)
                     
                     # Upload to DynamoDB first; only mark processed after successful upload
@@ -426,8 +430,18 @@ class BatchProcessor:
                     else:
                         logger.warning(f"Upload failed for {video_name}, will retry next run")
                         stats['failed'] += 1
+                elif status == 'skipped':
+                    # Mark as skipped - can be retried later after fixing backend
+                    self.db.mark_video_skipped(
+                        self.processed_videos_table, device_id, date_str, video_name, 
+                        reason=reason or 'unknown'
+                    )
+                    stats['skipped'] += 1
+                    logger.info(f"Video {video_name} skipped: {reason}")
                 else:
+                    # Error occurred - don't mark as processed, will retry
                     stats['failed'] += 1
+                    logger.warning(f"Video {video_name} failed: {reason}")
                 
                 # Clean up video file
                 self.storage.delete_file(video_local_path)

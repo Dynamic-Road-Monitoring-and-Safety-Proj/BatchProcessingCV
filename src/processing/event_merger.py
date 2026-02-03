@@ -182,9 +182,99 @@ class EventMerger:
             # Fallback to row-by-row parsing
             return df['Time'].apply(lambda x: self.parse_csv_time(x, base_date))
     
+    def _transform_new_csv_format(self, df: pd.DataFrame, base_date: datetime) -> pd.DataFrame:
+        """
+        Transform new CSV format (SensorType rows) to expected format (gyroscope_x/y/z, accelerometer_x/y/z columns).
+        
+        Args:
+            df: DataFrame with new format (Time, SensorType, Value1, Value2, Value3, ...)
+            base_date: Base date for timestamp parsing
+            
+        Returns:
+            Transformed DataFrame with proper columns
+        """
+        logger.info(f"Transforming new CSV format with {len(df)} rows")
+        
+        # Detect sensor type column name
+        sensor_type_col = None
+        if 'SensorType' in df.columns:
+            sensor_type_col = 'SensorType'
+        elif 'SensorTyp' in df.columns:
+            sensor_type_col = 'SensorTyp'
+        
+        if sensor_type_col is None:
+            logger.warning("No SensorType column found, returning as-is")
+            return df
+        
+        # Create separate dataframes for accelerometer and gyroscope
+        accel_mask = df[sensor_type_col].str.startswith('Accelero', na=False)
+        gyro_mask = df[sensor_type_col].str.startswith('Gyro', na=False)
+        
+        accel_df = df[accel_mask].copy()
+        gyro_df = df[gyro_mask].copy()
+        
+        logger.info(f"Found {len(accel_df)} accelerometer rows, {len(gyro_df)} gyroscope rows")
+        
+        # Rename columns for accelerometer data
+        accel_df = accel_df.rename(columns={
+            'Value1': 'accelerometer_x',
+            'Value2': 'accelerometer_y', 
+            'Value3': 'accelerometer_z',
+            'Latitude': 'lat',
+            'Longitude': 'lon',
+            'Speed': 'velocity'
+        })
+        
+        # Rename columns for gyroscope data  
+        gyro_df = gyro_df.rename(columns={
+            'Value1': 'gyroscope_x',
+            'Value2': 'gyroscope_y',
+            'Value3': 'gyroscope_z'
+        })
+        
+        # Merge on Time to get complete rows
+        merged_df = pd.merge(
+            accel_df[['Time', 'accelerometer_x', 'accelerometer_y', 'accelerometer_z', 'lat', 'lon', 'velocity', 'Pothole']],
+            gyro_df[['Time', 'gyroscope_x', 'gyroscope_y', 'gyroscope_z']],
+            on='Time',
+            how='outer'
+        )
+        
+        # Forward fill missing sensor values
+        sensor_cols = ['accelerometer_x', 'accelerometer_y', 'accelerometer_z', 
+                      'gyroscope_x', 'gyroscope_y', 'gyroscope_z']
+        for col in sensor_cols:
+            if col in merged_df.columns:
+                merged_df[col] = merged_df[col].ffill().bfill()
+        
+        # Forward fill location and velocity
+        for col in ['lat', 'lon', 'velocity']:
+            if col in merged_df.columns:
+                merged_df[col] = merged_df[col].ffill().bfill()
+        
+        # Rename Pothole to Pothole_flag
+        if 'Pothole' in merged_df.columns:
+            merged_df['Pothole_flag'] = merged_df['Pothole'].fillna(0)
+        
+        # Parse timestamps with date context
+        merged_df['timestamp'] = self._parse_timestamps_vectorized(merged_df, base_date)
+        merged_df = merged_df.dropna(subset=['timestamp'])
+        merged_df = merged_df.sort_values('timestamp').reset_index(drop=True)
+        
+        # Convert timestamp to numeric for fast comparisons
+        merged_df['timestamp_ns'] = merged_df['timestamp'].astype('int64')
+        
+        # Remove duplicates
+        merged_df = merged_df.drop_duplicates(subset=['Time'], keep='first')
+        
+        logger.info(f"Transformed to {len(merged_df)} rows with columns: {list(merged_df.columns)}")
+        
+        return merged_df
+    
     def load_csv_optimized(self, csv_path: str, base_date: datetime) -> Optional[pd.DataFrame]:
         """
         Load and parse CSV with optimized settings.
+        Handles both old format (gyroscope_x/y/z columns) and new format (SensorType rows).
         
         Args:
             csv_path: Path to CSV file
@@ -203,6 +293,9 @@ class EventMerger:
             # First read to get column names
             cols = pd.read_csv(csv_path, nrows=0).columns.tolist()
             
+            # Check if this is new format (has SensorType column)
+            is_new_format = 'SensorType' in cols or 'SensorTyp' in cols
+            
             # Build dtype dict for columns that exist
             use_dtypes = {k: v for k, v in CSV_DTYPES.items() if k in cols}
             
@@ -215,21 +308,26 @@ class EventMerger:
                 on_bad_lines='skip' if pd.__version__ >= '1.3.0' else None
             )
             
-            logger.info(f"Loaded CSV with {len(df)} rows")
+            logger.info(f"Loaded CSV with {len(df)} rows, new_format={is_new_format}")
             
-            # Fill missing lat/lon with forward-fill then backward-fill (nearest valid value)
-            if 'lat' in df.columns and 'lon' in df.columns:
-                df['lat'] = df['lat'].ffill().bfill()
-                df['lon'] = df['lon'].ffill().bfill()
-            
-            # Parse timestamps vectorized
-            if 'Time' in df.columns:
-                df['timestamp'] = self._parse_timestamps_vectorized(df, base_date)
-                df = df.dropna(subset=['timestamp'])
-                df = df.sort_values('timestamp').reset_index(drop=True)
+            # Handle new format - transform to expected columns
+            if is_new_format:
+                df = self._transform_new_csv_format(df, base_date)
+            else:
+                # Old format - parse timestamps normally
+                # Fill missing lat/lon with forward-fill then backward-fill (nearest valid value)
+                if 'lat' in df.columns and 'lon' in df.columns:
+                    df['lat'] = df['lat'].ffill().bfill()
+                    df['lon'] = df['lon'].ffill().bfill()
                 
-                # Convert timestamp to numeric for fast comparisons
-                df['timestamp_ns'] = df['timestamp'].astype('int64')
+                # Parse timestamps vectorized
+                if 'Time' in df.columns:
+                    df['timestamp'] = self._parse_timestamps_vectorized(df, base_date)
+                    df = df.dropna(subset=['timestamp'])
+                    df = df.sort_values('timestamp').reset_index(drop=True)
+                    
+                    # Convert timestamp to numeric for fast comparisons
+                    df['timestamp_ns'] = df['timestamp'].astype('int64')
             
             # Cache the result
             self._csv_cache[cache_key] = df
@@ -335,70 +433,63 @@ class EventMerger:
                 logger.warning(f"No sensor data found in window for trigger at {trigger_time}")
                 return {}
             
-            # Check if required columns exist
-            required_cols = ['gyroscope_x', 'gyroscope_y', 'gyroscope_z', 
-                           'accelerometer_x', 'accelerometer_y', 'accelerometer_z']
-            missing_cols = [col for col in required_cols if col not in window_df.columns]
-            if missing_cols:
-                logger.warning(f"Missing sensor columns: {missing_cols}. Returning empty metrics.")
-                return {}
+            # Check which sensor columns exist - use whatever is available
+            gyro_cols = ['gyroscope_x', 'gyroscope_y', 'gyroscope_z']
+            accel_cols = ['accelerometer_x', 'accelerometer_y', 'accelerometer_z']
             
-            # Use numpy for faster aggregations
-            gyro_x = window_df['gyroscope_x'].values
-            gyro_y = window_df['gyroscope_y'].values
-            gyro_z = window_df['gyroscope_z'].values
-            accel_x = window_df['accelerometer_x'].values
-            accel_y = window_df['accelerometer_y'].values
-            accel_z = window_df['accelerometer_z'].values
+            available_gyro = [col for col in gyro_cols if col in window_df.columns]
+            available_accel = [col for col in accel_cols if col in window_df.columns]
             
-            # Aggregate gyroscope data
-            gyro_metrics = {
-                'gyro_x_avg': float(np.mean(gyro_x)),
-                'gyro_y_avg': float(np.mean(gyro_y)),
-                'gyro_z_avg': float(np.mean(gyro_z)),
-                'gyro_x_std': float(np.std(gyro_x)),
-                'gyro_y_std': float(np.std(gyro_y)),
-                'gyro_z_std': float(np.std(gyro_z))
-            }
+            aggregated_metrics = {'sample_count': len(window_df)}
             
-            # Aggregate accelerometer data
-            accel_metrics = {
-                'accel_x_avg': float(np.mean(accel_x)),
-                'accel_y_avg': float(np.mean(accel_y)),
-                'accel_z_avg': float(np.mean(accel_z)),
-                'accel_x_std': float(np.std(accel_x)),
-                'accel_y_std': float(np.std(accel_y)),
-                'accel_z_std': float(np.std(accel_z))
-            }
+            # Aggregate gyroscope data if available
+            if len(available_gyro) == 3:
+                gyro_x = window_df['gyroscope_x'].values
+                gyro_y = window_df['gyroscope_y'].values
+                gyro_z = window_df['gyroscope_z'].values
+                aggregated_metrics.update({
+                    'gyro_x_avg': float(np.nanmean(gyro_x)),
+                    'gyro_y_avg': float(np.nanmean(gyro_y)),
+                    'gyro_z_avg': float(np.nanmean(gyro_z)),
+                    'gyro_x_std': float(np.nanstd(gyro_x)),
+                    'gyro_y_std': float(np.nanstd(gyro_y)),
+                    'gyro_z_std': float(np.nanstd(gyro_z))
+                })
             
-            # Calculate acceleration magnitude (vectorized)
-            accel_magnitude = np.sqrt(accel_x**2 + accel_y**2 + accel_z**2)
-            
-            magnitude_metrics = {
-                'accel_magnitude_avg': float(np.mean(accel_magnitude)),
-                'accel_magnitude_max': float(np.max(accel_magnitude)),
-                'accel_magnitude_std': float(np.std(accel_magnitude))
-            }
+            # Aggregate accelerometer data if available
+            if len(available_accel) == 3:
+                accel_x = window_df['accelerometer_x'].values
+                accel_y = window_df['accelerometer_y'].values
+                accel_z = window_df['accelerometer_z'].values
+                aggregated_metrics.update({
+                    'accel_x_avg': float(np.nanmean(accel_x)),
+                    'accel_y_avg': float(np.nanmean(accel_y)),
+                    'accel_z_avg': float(np.nanmean(accel_z)),
+                    'accel_x_std': float(np.nanstd(accel_x)),
+                    'accel_y_std': float(np.nanstd(accel_y)),
+                    'accel_z_std': float(np.nanstd(accel_z))
+                })
+                
+                # Calculate acceleration magnitude (vectorized)
+                accel_magnitude = np.sqrt(accel_x**2 + accel_y**2 + accel_z**2)
+                aggregated_metrics.update({
+                    'accel_magnitude_avg': float(np.nanmean(accel_magnitude)),
+                    'accel_magnitude_max': float(np.nanmax(accel_magnitude)),
+                    'accel_magnitude_std': float(np.nanstd(accel_magnitude))
+                })
             
             # GPS and velocity - handle NaN values with fallback
-            lat_values = window_df['lat'].dropna()
-            lon_values = window_df['lon'].dropna()
-            velocity_values = window_df['velocity'].dropna()
+            if 'lat' in window_df.columns:
+                lat_values = window_df['lat'].dropna()
+                aggregated_metrics['lat_avg'] = float(lat_values.mean()) if len(lat_values) > 0 else 0.0
             
-            location_metrics = {
-                'lat_avg': float(lat_values.mean()) if len(lat_values) > 0 else 0.0,
-                'lon_avg': float(lon_values.mean()) if len(lon_values) > 0 else 0.0,
-                'velocity_avg': float(velocity_values.mean()) if len(velocity_values) > 0 else 0.0
-            }
+            if 'lon' in window_df.columns:
+                lon_values = window_df['lon'].dropna()
+                aggregated_metrics['lon_avg'] = float(lon_values.mean()) if len(lon_values) > 0 else 0.0
             
-            # Combine all metrics
-            aggregated_metrics = {
-                **gyro_metrics,
-                **accel_metrics,
-                **magnitude_metrics,
-                **location_metrics,
-                'sample_count': len(window_df)
-            }
+            if 'velocity' in window_df.columns:
+                velocity_values = window_df['velocity'].dropna()
+                aggregated_metrics['velocity_avg'] = float(velocity_values.mean()) if len(velocity_values) > 0 else 0.0
             
             return aggregated_metrics
             
