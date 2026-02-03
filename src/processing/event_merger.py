@@ -534,7 +534,7 @@ class EventMerger:
                     })
             
             if len(window_detections) == 0:
-                logger.warning(f"No detections found in window for trigger at {trigger_time}")
+                logger.debug(f"No detections found in window for trigger at {trigger_time}")
                 return {
                     'detection_count': 0,
                     'avg_confidence': 0.0,
