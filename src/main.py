@@ -397,54 +397,67 @@ class BatchProcessor:
             # Process each video
             all_events = []
             for video_name in unprocessed_videos:
-                # Find video object
-                video_obj = next((v for v in original_videos if v['name'] == video_name), None)
-                if not video_obj:
-                    stats['failed'] += 1
-                    continue
-                
-                # Download video
-                video_local_path = self.storage.get_video_path(date_str, device_id, video_name)
-                self.s3.download_file(video_obj['key'], video_local_path)
-                
-                # Process video (pass CSV path for event merger)
-                # Returns tuple: (result, status, reason)
-                event_result, status, reason = self.process_video(
-                    video_local_path,
-                    csv_local_path,
-                    csv_data,
-                    date_str,
-                    device_id
-                )
-                
-                if status == 'success' and event_result:
-                    all_events.append(event_result)
-                    
-                    # Upload to DynamoDB first; only mark processed after successful upload
-                    upload_ok = self.upload_to_dynamodb(event_result, date_str)
-                    if upload_ok:
-                        self.db.mark_video_processed(
-                            self.processed_videos_table, device_id, date_str, video_name
-                        )
-                        stats['processed'] += 1
-                    else:
-                        logger.warning(f"Upload failed for {video_name}, will retry next run")
+                video_local_path = None
+                try:
+                    # Find video object
+                    video_obj = next((v for v in original_videos if v['name'] == video_name), None)
+                    if not video_obj:
                         stats['failed'] += 1
-                elif status == 'skipped':
-                    # Mark as skipped - can be retried later after fixing backend
-                    self.db.mark_video_skipped(
-                        self.processed_videos_table, device_id, date_str, video_name, 
-                        reason=reason or 'unknown'
+                        continue
+                    
+                    # Verify file still exists on S3 before downloading
+                    if not self.s3.object_exists(video_obj['key']):
+                        logger.warning(f"Video no longer exists on S3, skipping: {video_obj['key']}")
+                        stats['failed'] += 1
+                        continue
+                    
+                    # Download video
+                    video_local_path = self.storage.get_video_path(date_str, device_id, video_name)
+                    self.s3.download_file(video_obj['key'], video_local_path)
+                    
+                    # Process video (pass CSV path for event merger)
+                    # Returns tuple: (result, status, reason)
+                    event_result, status, reason = self.process_video(
+                        video_local_path,
+                        csv_local_path,
+                        csv_data,
+                        date_str,
+                        device_id
                     )
-                    stats['skipped'] += 1
-                    logger.info(f"Video {video_name} skipped: {reason}")
-                else:
-                    # Error occurred - don't mark as processed, will retry
-                    stats['failed'] += 1
-                    logger.warning(f"Video {video_name} failed: {reason}")
+                    
+                    if status == 'success' and event_result:
+                        all_events.append(event_result)
+                        
+                        # Upload to DynamoDB first; only mark processed after successful upload
+                        upload_ok = self.upload_to_dynamodb(event_result, date_str)
+                        if upload_ok:
+                            self.db.mark_video_processed(
+                                self.processed_videos_table, device_id, date_str, video_name
+                            )
+                            stats['processed'] += 1
+                        else:
+                            logger.warning(f"Upload failed for {video_name}, will retry next run")
+                            stats['failed'] += 1
+                    elif status == 'skipped':
+                        # Mark as skipped - can be retried later after fixing backend
+                        self.db.mark_video_skipped(
+                            self.processed_videos_table, device_id, date_str, video_name, 
+                            reason=reason or 'unknown'
+                        )
+                        stats['skipped'] += 1
+                        logger.info(f"Video {video_name} skipped: {reason}")
+                    else:
+                        # Error occurred - don't mark as processed, will retry
+                        stats['failed'] += 1
+                        logger.warning(f"Video {video_name} failed: {reason}")
                 
-                # Clean up video file
-                self.storage.delete_file(video_local_path)
+                except Exception as e:
+                    logger.error(f"Error processing video {video_name}: {e}", exc_info=True)
+                    stats['failed'] += 1
+                finally:
+                    # Clean up video file
+                    if video_local_path:
+                        self.storage.delete_file(video_local_path)
             
             # Write combined JSON output
             if all_events:

@@ -171,8 +171,9 @@ class EventMerger:
                           pd.to_timedelta(seconds, unit='s') + \
                           pd.to_timedelta(milliseconds, unit='ms')
             
-            # Combine with base date
-            base_datetime = pd.Timestamp(base_date)
+            # Combine with base date (use only the DATE portion to avoid
+            # double-counting the video's HH:MM:SS on top of the CSV time)
+            base_datetime = pd.Timestamp(year=base_date.year, month=base_date.month, day=base_date.day)
             timestamps = base_datetime + time_deltas
             
             return timestamps
@@ -261,8 +262,10 @@ class EventMerger:
         merged_df = merged_df.dropna(subset=['timestamp'])
         merged_df = merged_df.sort_values('timestamp').reset_index(drop=True)
         
-        # Convert timestamp to numeric for fast comparisons
-        merged_df['timestamp_ns'] = merged_df['timestamp'].astype('int64')
+        # Convert timestamp to numeric (nanoseconds) for fast comparisons
+        # Explicitly convert to datetime64[ns] first — pandas 2.x may use [us] precision,
+        # causing astype('int64') to return microseconds instead of nanoseconds
+        merged_df['timestamp_ns'] = merged_df['timestamp'].astype('datetime64[ns]').astype('int64')
         
         # Remove duplicates
         merged_df = merged_df.drop_duplicates(subset=['Time'], keep='first')
@@ -326,8 +329,8 @@ class EventMerger:
                     df = df.dropna(subset=['timestamp'])
                     df = df.sort_values('timestamp').reset_index(drop=True)
                     
-                    # Convert timestamp to numeric for fast comparisons
-                    df['timestamp_ns'] = df['timestamp'].astype('int64')
+                    # Convert timestamp to numeric (nanoseconds) for fast comparisons
+                    df['timestamp_ns'] = df['timestamp'].astype('datetime64[ns]').astype('int64')
             
             # Cache the result
             self._csv_cache[cache_key] = df

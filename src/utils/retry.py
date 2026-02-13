@@ -41,6 +41,14 @@ def retry_with_backoff(
                     return func(*args, **kwargs)
                 except exceptions as e:
                     last_exception = e
+                    # Don't retry on permanent errors (404 Not Found, 403 Forbidden)
+                    if isinstance(e, ClientError):
+                        error_code = e.response.get('Error', {}).get('Code', '')
+                        if error_code in ('404', 'NoSuchKey', '403'):
+                            logger.error(
+                                f"{func.__name__} failed with non-retryable error {error_code}: {e}"
+                            )
+                            raise
                     if attempt < max_retries:
                         logger.warning(
                             f"Attempt {attempt + 1}/{max_retries} failed for {func.__name__}: {e}. "
