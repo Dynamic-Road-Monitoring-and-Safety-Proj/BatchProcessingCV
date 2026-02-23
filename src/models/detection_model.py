@@ -377,13 +377,30 @@ class DetectionModel:
                 else:
                     output["bad_road"] += 1
         
-        # Apply temporal tracking if enabled
+        # Apply temporal tracking — expose track IDs for cross-frame unique counting
+        # The tracker already runs at O(n*m) cost; we just capture what it returns.
+        frame_track_ids: Dict[str, List[int]] = {
+            "potholes": [], "road_cracks": [], "barricades": [], "bad_road": []
+        }
         if use_tracking and raw_dets:
             tracked = self.damage_tracker.update(raw_dets)
-        
+            for t in tracked:
+                cls = t.get('class', '').lower()
+                tid = t.get('track_id', -1)
+                if tid >= 0:
+                    if 'pothole' in cls:
+                        frame_track_ids['potholes'].append(tid)
+                    elif 'crack' in cls:
+                        frame_track_ids['road_cracks'].append(tid)
+                    elif 'barricade' in cls:
+                        frame_track_ids['barricades'].append(tid)
+                    else:
+                        frame_track_ids['bad_road'].append(tid)
+        output["track_ids"] = frame_track_ids
+
         # Compute total damage area (fast method)
         output["total_damage_area"] = compute_coverage_fast(damage_bboxes, frame_area)
-        
+
         return output
     
     def detect_vehicles_batch(

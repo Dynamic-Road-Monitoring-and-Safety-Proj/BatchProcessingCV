@@ -114,7 +114,7 @@ class BatchProcessor:
         csv_data: Dict[str, Any],
         date_str: str,
         device_id: str
-    ) -> tuple:
+    ) -> Tuple[Optional[Dict[str, Any]], str, Optional[str]]:
         """
         Process a single video file with optimized batch inference and streaming.
         Uses parallel model execution and temporal tracking for efficiency.
@@ -127,10 +127,10 @@ class BatchProcessor:
             device_id: Device ID
             
         Returns:
-            Tuple of (result_dict, status_str) where status is 'success', 'skipped', or 'error'
-            - 'success': Video processed successfully, result_dict contains data
-            - 'skipped': Video skipped (no frames, invalid data), should be retried later
-            - 'error': Processing error, should be retried later
+            3-tuple of (result_dict, status, reason)
+            - status 'success' : result_dict contains processed data
+            - status 'skipped' : no frames / invalid data; safe to retry later
+            - status 'error'   : processing exception; retry on next run
         """
         try:
             video_name = os.path.basename(video_path)
@@ -250,38 +250,39 @@ class BatchProcessor:
             if self.video_annotator is not None and stored_frames:
                 annotated_path = video_path.replace('.mp4', '_annotated.mp4')
                 output_settings = self.preferences.output_settings
-                
-                result_path = self.video_annotator.create_annotated_video(
-                    frames=stored_frames,
-                    frame_results=vehicle_frame_results,
-                    output_path=annotated_path,
-                    fps=output_settings.get('fps', 4),
-                    codec=output_settings.get('video_codec', 'mp4v')
-                )
-                
-                if result_path:
-                    # Upload annotated video with _annotated suffix in filename
-                    s3_key = f"videos/{date_str}/{device_id}/{annotated_video_name}"
-                    annotated_video_url = self.s3.upload_file(result_path, s3_key)
-                    logger.info(f"Uploaded annotated video to: {annotated_video_url}")
-                    
-                    # Delete original video from S3 after successful upload of annotated version
-                    if annotated_video_url:
-                        if self.s3.delete_object(original_s3_key):
-                            logger.info(f"Deleted original video from S3: {original_s3_key}")
-                        else:
-                            logger.warning(f"Failed to delete original video: {original_s3_key}")
-                    
-                    # Clean up local annotated file
-                    try:
-                        os.remove(result_path)
-                    except OSError:
-                        pass
-                else:
-                    logger.warning(f"Failed to create annotated video for {video_name}")
-                
-                # Free memory from stored frames
-                stored_frames.clear()
+                try:
+                    result_path = self.video_annotator.create_annotated_video(
+                        frames=stored_frames,
+                        frame_results=vehicle_frame_results,
+                        output_path=annotated_path,
+                        fps=output_settings.get('fps', 4),
+                        codec=output_settings.get('video_codec', 'mp4v')
+                    )
+
+                    if result_path:
+                        # Upload annotated video with _annotated suffix in filename
+                        s3_key = f"videos/{date_str}/{device_id}/{annotated_video_name}"
+                        annotated_video_url = self.s3.upload_file(result_path, s3_key)
+                        logger.info(f"Uploaded annotated video to: {annotated_video_url}")
+
+                        # Delete original video from S3 after successful upload
+                        if annotated_video_url:
+                            if self.s3.delete_object(original_s3_key):
+                                logger.info(f"Deleted original video from S3: {original_s3_key}")
+                            else:
+                                logger.warning(f"Failed to delete original video: {original_s3_key}")
+
+                        # Clean up local annotated file
+                        try:
+                            os.remove(result_path)
+                        except OSError:
+                            pass
+                    else:
+                        logger.warning(f"Failed to create annotated video for {video_name}")
+                except Exception as ann_err:
+                    logger.warning(f"Annotation failed for {video_name}: {ann_err}")
+                finally:
+                    stored_frames.clear()  # always free frame memory
             elif self.video_annotator is None:
                 logger.debug(f"Video annotation skipped - annotator not enabled")
             elif not stored_frames:
@@ -428,8 +429,12 @@ class BatchProcessor:
                 )
                 
                 if status == 'success' and event_result:
+                    # Strip large per-frame bbox list before holding in memory.
+                    # aggregated_metrics already summarises everything needed;
+                    # 'frames' is raw CV output not required downstream.
+                    event_result.pop('frames', None)
                     all_events.append(event_result)
-                    
+
                     # Upload to DynamoDB first; only mark processed after successful upload
                     upload_ok = self.upload_to_dynamodb(event_result, date_str)
                     if upload_ok:
@@ -759,43 +764,56 @@ class BatchProcessor:
             if 'total_vehicle_coverage' in vehicle_det:
                 total_vehicle_coverage.append(vehicle_det['total_vehicle_coverage'])
         
-        # Aggregate damage metrics
-        total_damage = {
-            'potholes': 0,
-            'road_cracks': 0,
-            'barricades': 0,
-            'bad_road': 0
-        }
+        # Aggregate damage metrics — unique object counting via tracker IDs
+        _DMG_KEYS = ('potholes', 'road_cracks', 'barricades', 'bad_road')
         total_damage_areas = []
-        
+        unique_ids = {k: set() for k in _DMG_KEYS}
+        peak_dmg   = {k: 0    for k in _DMG_KEYS}
+        has_track_ids = False
+
         for frame in frame_results:
             damage_det = frame.get('damage_detections', {})
-            for key in total_damage:
-                total_damage[key] += damage_det.get(key, 0)
-            
+            for key in _DMG_KEYS:
+                peak_dmg[key] = max(peak_dmg[key], damage_det.get(key, 0))
+
             if 'total_damage_area' in damage_det:
                 total_damage_areas.append(damage_det['total_damage_area'])
-        
+
+            tids = damage_det.get('track_ids', {})
+            if tids:
+                has_track_ids = True
+                for key in _DMG_KEYS:
+                    for tid in tids.get(key, []):
+                        if tid >= 0:
+                            unique_ids[key].add(tid)
+
+        # Prefer unique-object counts; fall back to peak-frame as conservative proxy
+        unique_damage = (
+            {k: len(v) for k, v in unique_ids.items()}
+            if has_track_ids
+            else dict(peak_dmg)
+        )
+
         # Calculate averages and additional metrics
         num_frames = len(frame_results)
         total_vehicles = sum(total_vehicle_counts.values())
-        total_damages = sum(total_damage.values())
-        
+        total_damages = sum(unique_damage.values())
+
         # Calculate damage severity score (0-100)
         avg_damage_area = sum(total_damage_areas) / len(total_damage_areas) if total_damage_areas else 0
         damage_density = total_damages / num_frames if num_frames > 0 else 0
         damage_severity_score = min(100, (avg_damage_area * 1000) + (damage_density * 10))
-        
+
         # Traffic density (vehicles per frame)
         traffic_density = total_vehicles / num_frames if num_frames > 0 else 0
-        
+
         # Peak vehicle count in any single frame
         peak_vehicle_frame = 0
         for frame in frame_results:
-            frame_count = sum(v for k, v in frame.get('vehicle_detections', {}).items() 
-                            if not k.endswith('_coverage') and k != 'total_vehicle_count')
+            frame_count = sum(v for k, v in frame.get('vehicle_detections', {}).items()
+                              if not k.endswith('_coverage') and k != 'total_vehicle_count')
             peak_vehicle_frame = max(peak_vehicle_frame, frame_count)
-        
+
         return {
             'total_detections': total_vehicle_counts,
             'total_vehicle_count': total_vehicles,
@@ -803,7 +821,7 @@ class BatchProcessor:
             'peak_vehicle_count': peak_vehicle_frame,
             'traffic_density': round(traffic_density, 2),
             'vehicle_coverage_avg': sum(total_vehicle_coverage) / len(total_vehicle_coverage) if total_vehicle_coverage else 0,
-            'road_damage_counts': total_damage,
+            'road_damage_counts': unique_damage,
             'total_damage_count': total_damages,
             'road_damage_area_avg': avg_damage_area,
             'damage_severity_score': round(damage_severity_score, 2),

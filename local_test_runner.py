@@ -673,58 +673,87 @@ def _process_one_video(
 # ═══════════════════════════════════════════════════════════════════════════
 
 def _aggregate_metrics(frame_results: List[Dict]) -> Dict[str, Any]:
+    """Aggregate per-frame results.
+
+    Damage counts use unique tracker IDs across frames (each physical pothole/crack
+    counted once regardless of how many frames it appears in).  Falls back to the
+    peak-frame count when the tracker IDs are not available.
+    """
     if not frame_results:
         return {}
 
+    _DMG_KEYS = ("potholes", "road_cracks", "barricades", "bad_road")
+
     total_vc: Dict[str, int] = {}
     total_coverage: List[float] = []
-    total_dmg = {"potholes": 0, "road_cracks": 0, "barricades": 0, "bad_road": 0}
     damage_areas: List[float] = []
+
+    # Unique object counting via tracker IDs (zero extra compute — tracker already ran)
+    unique_ids: Dict[str, set] = {k: set() for k in _DMG_KEYS}
+    peak_dmg: Dict[str, int]   = {k: 0    for k in _DMG_KEYS}
+    has_track_ids = False
 
     for frame in frame_results:
         vdet = frame.get("vehicle_detections", {})
         for k, v in vdet.items():
             if not k.endswith("_coverage") and k != "total_vehicle_count":
-                if isinstance(v, (int, float)) and v == v:  # not NaN
+                if isinstance(v, (int, float)) and v == v:  # guard NaN
                     total_vc[k] = total_vc.get(k, 0) + int(v)
         cov = vdet.get("total_vehicle_coverage")
         if cov is not None and isinstance(cov, (int, float)) and cov == cov:
             total_coverage.append(float(cov))
 
         ddet = frame.get("damage_detections", {})
-        for k in total_dmg:
+        for k in _DMG_KEYS:
             val = ddet.get(k, 0)
-            if isinstance(val, (int, float)) and val == val:
-                total_dmg[k] += int(val)
+            frame_val = int(val) if isinstance(val, (int, float)) and val == val else 0
+            peak_dmg[k] = max(peak_dmg[k], frame_val)
+
         area = ddet.get("total_damage_area", 0)
         if isinstance(area, (int, float)) and area == area and area > 0:
             damage_areas.append(float(area))
 
+        # Accumulate unique track IDs — O(1) set insert, no extra inference
+        tids = ddet.get("track_ids", {})
+        if tids:
+            has_track_ids = True
+            for k in _DMG_KEYS:
+                for tid in tids.get(k, []):
+                    if tid >= 0:
+                        unique_ids[k].add(tid)
+
+    # Prefer unique-object counts; fall back to peak-frame as conservative proxy
+    unique_dmg = (
+        {k: len(v) for k, v in unique_ids.items()}
+        if has_track_ids
+        else dict(peak_dmg)
+    )
+
     n = len(frame_results)
     total_v = sum(total_vc.values())
-    total_d = sum(total_dmg.values())
+    total_d = sum(unique_dmg.values())
     avg_dmg_area = sum(damage_areas) / len(damage_areas) if damage_areas else 0.0
     dmg_density = total_d / n if n else 0
     dmg_severity = min(100.0, (avg_dmg_area * 1000) + (dmg_density * 10))
 
-    peak = 0
+    peak_veh = 0
     for frame in frame_results:
         c = sum(
             int(v) for k, v in frame.get("vehicle_detections", {}).items()
             if not k.endswith("_coverage") and k != "total_vehicle_count"
             and isinstance(v, (int, float)) and v == v
         )
-        peak = max(peak, c)
+        peak_veh = max(peak_veh, c)
 
     frames_with_dmg = sum(1 for a in damage_areas if a > 0)
     return {
         "total_detections": total_vc,
         "total_vehicle_count": total_v,
         "total_vehicle_count_avg": round(total_v / n, 3) if n else 0,
-        "peak_vehicle_count": peak,
+        "peak_vehicle_count": peak_veh,
         "traffic_density": round(total_v / n, 3) if n else 0,
         "vehicle_coverage_avg": round(sum(total_coverage) / len(total_coverage), 5) if total_coverage else 0,
-        "road_damage_counts": total_dmg,
+        "road_damage_counts": unique_dmg,
         "total_damage_count": total_d,
         "road_damage_area_avg": round(avg_dmg_area, 6),
         "damage_severity_score": round(dmg_severity, 2),
@@ -960,11 +989,22 @@ def _generate_map(db_path: str, map_path: str, log: logging.Logger):
         ).add_to(vg)
     vg.add_to(m)
 
-    # ── Pothole event circles ────────────────────────────────────────
-    pg = folium.FeatureGroup(name="🕳️ Pothole Events", show=True)
-    for pe in conn.execute(
+    # ── Pothole event circles (capped to keep map renderable) ────────
+    _MAP_EVENT_LIMIT = 500
+    all_pe = conn.execute(
         "SELECT pe.*, v.video_name FROM pothole_events pe JOIN videos v ON v.id = pe.video_id"
-    ).fetchall():
+        " WHERE (pe.lat != 0 OR pe.lon != 0)"
+        " ORDER BY pe.validation_score DESC"
+        f" LIMIT {_MAP_EVENT_LIMIT}"
+    ).fetchall()
+    total_pe_count = conn.execute("SELECT COUNT(*) FROM pothole_events").fetchone()[0]
+    layer_label = (
+        f"🕳️ Pothole Events (top {_MAP_EVENT_LIMIT} of {total_pe_count})"
+        if total_pe_count > _MAP_EVENT_LIMIT
+        else f"🕳️ Pothole Events ({total_pe_count})"
+    )
+    pg = folium.FeatureGroup(name=layer_label, show=True)
+    for pe in all_pe:
         plat, plon = pe["lat"] or 0, pe["lon"] or 0
         if plat == 0 and plon == 0:
             continue
