@@ -1,0 +1,2210 @@
+<!DOCTYPE html>
+<html>
+<head>
+    
+    <meta http-equiv="content-type" content="text/html; charset=UTF-8" />
+    <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.3/dist/leaflet.js"></script>
+    <script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.2.2/dist/js/bootstrap.bundle.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/Leaflet.awesome-markers/2.0.2/leaflet.awesome-markers.js"></script>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.3/dist/leaflet.css"/>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.2.2/dist/css/bootstrap.min.css"/>
+    <link rel="stylesheet" href="https://netdna.bootstrapcdn.com/bootstrap/3.0.0/css/bootstrap-glyphicons.css"/>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@6.2.0/css/all.min.css"/>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/Leaflet.awesome-markers/2.0.2/leaflet.awesome-markers.css"/>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/python-visualization/folium/folium/templates/leaflet.awesome.rotate.min.css"/>
+    
+            <meta name="viewport" content="width=device-width,
+                initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+            <style>
+                #map_774f6c81306a766f024320b580a95702 {
+                    position: relative;
+                    width: 100.0%;
+                    height: 100.0%;
+                    left: 0.0%;
+                    top: 0.0%;
+                }
+                .leaflet-container { font-size: 1rem; }
+            </style>
+
+            <style>html, body {
+                width: 100%;
+                height: 100%;
+                margin: 0;
+                padding: 0;
+            }
+            </style>
+
+            <style>#map {
+                position:absolute;
+                top:0;
+                bottom:0;
+                right:0;
+                left:0;
+                }
+            </style>
+
+            <script>
+                L_NO_TOUCH = false;
+                L_DISABLE_3D = false;
+            </script>
+
+        
+</head>
+<body>
+    
+    <div style='position:fixed;bottom:30px;left:10px;z-index:1000;background:white;padding:12px 16px;border-radius:8px;box-shadow:0 2px 8px rgba(0,0,0,.3);font-family:monospace;font-size:12px;line-height:1.9'><b>Legend</b><br><span style='color:blue'>📹</span> Video GPS location<br><span style='color:red'>●</span> High severity pothole event<br><span style='color:orange'>●</span> Medium severity<br><span style='color:green'>●</span> Low severity / good road<br><span style='color:red'>⬡</span> High damage hex (sev &gt; 50)<br><span style='color:orange'>⬡</span> Medium damage hex<br><span style='color:green'>⬡</span> Low / no damage hex<br><span style='color:red'>⬡</span> High congestion (off by default)<br></div>
+    
+            <div class="folium-map" id="map_774f6c81306a766f024320b580a95702" ></div>
+        
+</body>
+<script>
+    
+    
+            var map_774f6c81306a766f024320b580a95702 = L.map(
+                "map_774f6c81306a766f024320b580a95702",
+                {
+                    center: [30.637327444444452, 76.74620016666665],
+                    crs: L.CRS.EPSG3857,
+                    ...{
+  "zoom": 16,
+  "zoomControl": true,
+  "preferCanvas": false,
+}
+
+                }
+            );
+
+            
+
+        
+    
+            var tile_layer_9254c02991a93826efa1c7c0db62383b = L.tileLayer(
+                "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+                {
+  "minZoom": 0,
+  "maxZoom": 19,
+  "maxNativeZoom": 19,
+  "noWrap": false,
+  "attribution": "\u0026copy; \u003ca href=\"https://www.openstreetmap.org/copyright\"\u003eOpenStreetMap\u003c/a\u003e contributors",
+  "subdomains": "abc",
+  "detectRetina": false,
+  "tms": false,
+  "opacity": 1,
+}
+
+            );
+        
+    
+            tile_layer_9254c02991a93826efa1c7c0db62383b.addTo(map_774f6c81306a766f024320b580a95702);
+        
+    
+            var feature_group_4293efe0a65a6994ca48f47208a2cba7 = L.featureGroup(
+                {
+}
+            );
+        
+    
+            var marker_503c715546e755dbc49f4ec99f5d2251 = L.marker(
+                [30.631651, 76.727203],
+                {
+}
+            ).addTo(feature_group_4293efe0a65a6994ca48f47208a2cba7);
+        
+    
+            var icon_38a898d457b66bb27ec33ee3e778502a = L.AwesomeMarkers.icon(
+                {
+  "markerColor": "blue",
+  "iconColor": "white",
+  "icon": "video-camera",
+  "prefix": "fa",
+  "extraClasses": "fa-rotate-0",
+}
+            );
+        
+    
+        var popup_385694d6ba16b7dfacfbc80d07336873 = L.popup({
+  "maxWidth": 380,
+});
+
+        
+            
+                var html_86d97966c739c7d891bd8a5be54da433 = $(`<div id="html_86d97966c739c7d891bd8a5be54da433" style="width: 100.0%; height: 100.0%;"><div style='font-family:monospace;font-size:12px;min-width:270px'><b>📹 2026-02-23_19-01-18.mp4</b><hr style='margin:4px 0'><b>Device:</b> 2026-02-23-cam &nbsp; <b>Date:</b> 23-02-2026<br><b>Frames:</b> 12 (3.0s)&nbsp; <b>Proc time:</b> 5.0s<br><b>GPS:</b> (30.631651, 76.727203)<br><b>Data quality:</b> good<hr style='margin:4px 0'><b>Roughness:</b> 0.0004&nbsp; <b>Comfort:</b> 79.4/100<br><b>Velocity:</b> 20.1 km/h<br><b>Hex damage:</b> 8a3d16a41b8ffff<br><b>Hex congestion:</b> 8c3d16a41b895ff</div></div>`)[0];
+                popup_385694d6ba16b7dfacfbc80d07336873.setContent(html_86d97966c739c7d891bd8a5be54da433);
+            
+        
+
+        marker_503c715546e755dbc49f4ec99f5d2251.bindPopup(popup_385694d6ba16b7dfacfbc80d07336873)
+        ;
+
+        
+    
+    
+            marker_503c715546e755dbc49f4ec99f5d2251.bindTooltip(
+                `<div>
+                     2026-02-23_19-01-18.mp4
+                 </div>`,
+                {
+  "sticky": true,
+}
+            );
+        
+    
+                marker_503c715546e755dbc49f4ec99f5d2251.setIcon(icon_38a898d457b66bb27ec33ee3e778502a);
+            
+    
+            var marker_4c5b0ce416ea190736b1160fe8e2d3e5 = L.marker(
+                [30.631208, 76.727598],
+                {
+}
+            ).addTo(feature_group_4293efe0a65a6994ca48f47208a2cba7);
+        
+    
+            var icon_34d3dd1546f2e79c01b2e89e84b06abe = L.AwesomeMarkers.icon(
+                {
+  "markerColor": "blue",
+  "iconColor": "white",
+  "icon": "video-camera",
+  "prefix": "fa",
+  "extraClasses": "fa-rotate-0",
+}
+            );
+        
+    
+        var popup_942413b9c175058b366da4400d7d649e = L.popup({
+  "maxWidth": 380,
+});
+
+        
+            
+                var html_8f5a92307d23ec6b88fb4f8c163533d6 = $(`<div id="html_8f5a92307d23ec6b88fb4f8c163533d6" style="width: 100.0%; height: 100.0%;"><div style='font-family:monospace;font-size:12px;min-width:270px'><b>📹 2026-02-23_19-01-24.mp4</b><hr style='margin:4px 0'><b>Device:</b> 2026-02-23-cam &nbsp; <b>Date:</b> 23-02-2026<br><b>Frames:</b> 27 (6.8s)&nbsp; <b>Proc time:</b> 8.2s<br><b>GPS:</b> (30.631208, 76.727598)<br><b>Data quality:</b> good<hr style='margin:4px 0'><b>Roughness:</b> 0.0004&nbsp; <b>Comfort:</b> 79.4/100<br><b>Velocity:</b> 20.1 km/h<br><b>Hex damage:</b> 8a3d16a41aa7fff<br><b>Hex congestion:</b> 8c3d16a41aa59ff</div></div>`)[0];
+                popup_942413b9c175058b366da4400d7d649e.setContent(html_8f5a92307d23ec6b88fb4f8c163533d6);
+            
+        
+
+        marker_4c5b0ce416ea190736b1160fe8e2d3e5.bindPopup(popup_942413b9c175058b366da4400d7d649e)
+        ;
+
+        
+    
+    
+            marker_4c5b0ce416ea190736b1160fe8e2d3e5.bindTooltip(
+                `<div>
+                     2026-02-23_19-01-24.mp4
+                 </div>`,
+                {
+  "sticky": true,
+}
+            );
+        
+    
+                marker_4c5b0ce416ea190736b1160fe8e2d3e5.setIcon(icon_34d3dd1546f2e79c01b2e89e84b06abe);
+            
+    
+            var marker_af38596cc51645642799f9d2d17995b5 = L.marker(
+                [30.631852, 76.733705],
+                {
+}
+            ).addTo(feature_group_4293efe0a65a6994ca48f47208a2cba7);
+        
+    
+            var icon_25c8429381ff1e50be3c204acdaf4682 = L.AwesomeMarkers.icon(
+                {
+  "markerColor": "blue",
+  "iconColor": "white",
+  "icon": "video-camera",
+  "prefix": "fa",
+  "extraClasses": "fa-rotate-0",
+}
+            );
+        
+    
+        var popup_2da4acb4305754cdade704c0a5a2dd28 = L.popup({
+  "maxWidth": 380,
+});
+
+        
+            
+                var html_3a3f7a4d72f154e1c17cd6537c116aff = $(`<div id="html_3a3f7a4d72f154e1c17cd6537c116aff" style="width: 100.0%; height: 100.0%;"><div style='font-family:monospace;font-size:12px;min-width:270px'><b>📹 2026-02-23_19-01-58.mp4</b><hr style='margin:4px 0'><b>Device:</b> 2026-02-23-cam &nbsp; <b>Date:</b> 23-02-2026<br><b>Frames:</b> 72 (18.0s)&nbsp; <b>Proc time:</b> 21.8s<br><b>GPS:</b> (30.631852, 76.733705)<br><b>Data quality:</b> good<hr style='margin:4px 0'><b>Roughness:</b> 0.0004&nbsp; <b>Comfort:</b> 79.4/100<br><b>Velocity:</b> 20.1 km/h<br><b>Hex damage:</b> 8a3d16a4cdb7fff<br><b>Hex congestion:</b> 8c3d16a4cdb63ff</div></div>`)[0];
+                popup_2da4acb4305754cdade704c0a5a2dd28.setContent(html_3a3f7a4d72f154e1c17cd6537c116aff);
+            
+        
+
+        marker_af38596cc51645642799f9d2d17995b5.bindPopup(popup_2da4acb4305754cdade704c0a5a2dd28)
+        ;
+
+        
+    
+    
+            marker_af38596cc51645642799f9d2d17995b5.bindTooltip(
+                `<div>
+                     2026-02-23_19-01-58.mp4
+                 </div>`,
+                {
+  "sticky": true,
+}
+            );
+        
+    
+                marker_af38596cc51645642799f9d2d17995b5.setIcon(icon_25c8429381ff1e50be3c204acdaf4682);
+            
+    
+            var marker_d6276d8c3d82f78f1c8b8058215b493f = L.marker(
+                [30.632951, 76.735977],
+                {
+}
+            ).addTo(feature_group_4293efe0a65a6994ca48f47208a2cba7);
+        
+    
+            var icon_4945f5cf9faad1ad0b11f93bd73164ec = L.AwesomeMarkers.icon(
+                {
+  "markerColor": "blue",
+  "iconColor": "white",
+  "icon": "video-camera",
+  "prefix": "fa",
+  "extraClasses": "fa-rotate-0",
+}
+            );
+        
+    
+        var popup_2f92a658e84233fcf90006d69fb1d5c6 = L.popup({
+  "maxWidth": 380,
+});
+
+        
+            
+                var html_a54b6c54f77fc32ba064f4d24d870bdb = $(`<div id="html_a54b6c54f77fc32ba064f4d24d870bdb" style="width: 100.0%; height: 100.0%;"><div style='font-family:monospace;font-size:12px;min-width:270px'><b>📹 2026-02-23_19-02-10.mp4</b><hr style='margin:4px 0'><b>Device:</b> 2026-02-23-cam &nbsp; <b>Date:</b> 23-02-2026<br><b>Frames:</b> 46 (11.5s)&nbsp; <b>Proc time:</b> 13.5s<br><b>GPS:</b> (30.632951, 76.735977)<br><b>Data quality:</b> good<hr style='margin:4px 0'><b>Roughness:</b> 0.0004&nbsp; <b>Comfort:</b> 79.4/100<br><b>Velocity:</b> 20.1 km/h<br><b>Hex damage:</b> 8a3d16a4cdaffff<br><b>Hex congestion:</b> 8c3d16a4cdaa9ff</div></div>`)[0];
+                popup_2f92a658e84233fcf90006d69fb1d5c6.setContent(html_a54b6c54f77fc32ba064f4d24d870bdb);
+            
+        
+
+        marker_d6276d8c3d82f78f1c8b8058215b493f.bindPopup(popup_2f92a658e84233fcf90006d69fb1d5c6)
+        ;
+
+        
+    
+    
+            marker_d6276d8c3d82f78f1c8b8058215b493f.bindTooltip(
+                `<div>
+                     2026-02-23_19-02-10.mp4
+                 </div>`,
+                {
+  "sticky": true,
+}
+            );
+        
+    
+                marker_d6276d8c3d82f78f1c8b8058215b493f.setIcon(icon_4945f5cf9faad1ad0b11f93bd73164ec);
+            
+    
+            var marker_f91a265b42777efdf272e0e21c671d5c = L.marker(
+                [30.633879, 76.737606],
+                {
+}
+            ).addTo(feature_group_4293efe0a65a6994ca48f47208a2cba7);
+        
+    
+            var icon_136fb576ef1a1b0200bfd6ea4027f671 = L.AwesomeMarkers.icon(
+                {
+  "markerColor": "blue",
+  "iconColor": "white",
+  "icon": "video-camera",
+  "prefix": "fa",
+  "extraClasses": "fa-rotate-0",
+}
+            );
+        
+    
+        var popup_bf9bb819d5cb98e321f0974c34ae4f5d = L.popup({
+  "maxWidth": 380,
+});
+
+        
+            
+                var html_e1cf5646a3e6004c9993df4598c5dd6d = $(`<div id="html_e1cf5646a3e6004c9993df4598c5dd6d" style="width: 100.0%; height: 100.0%;"><div style='font-family:monospace;font-size:12px;min-width:270px'><b>📹 2026-02-23_19-02-19.mp4</b><hr style='margin:4px 0'><b>Device:</b> 2026-02-23-cam &nbsp; <b>Date:</b> 23-02-2026<br><b>Frames:</b> 30 (7.5s)&nbsp; <b>Proc time:</b> 10.2s<br><b>GPS:</b> (30.633879, 76.737606)<br><b>Data quality:</b> good<hr style='margin:4px 0'><b>Roughness:</b> 0.0004&nbsp; <b>Comfort:</b> 79.4/100<br><b>Velocity:</b> 20.1 km/h<br><b>Hex damage:</b> 8a3d16a4cc37fff<br><b>Hex congestion:</b> 8c3d16a4cc351ff</div></div>`)[0];
+                popup_bf9bb819d5cb98e321f0974c34ae4f5d.setContent(html_e1cf5646a3e6004c9993df4598c5dd6d);
+            
+        
+
+        marker_f91a265b42777efdf272e0e21c671d5c.bindPopup(popup_bf9bb819d5cb98e321f0974c34ae4f5d)
+        ;
+
+        
+    
+    
+            marker_f91a265b42777efdf272e0e21c671d5c.bindTooltip(
+                `<div>
+                     2026-02-23_19-02-19.mp4
+                 </div>`,
+                {
+  "sticky": true,
+}
+            );
+        
+    
+                marker_f91a265b42777efdf272e0e21c671d5c.setIcon(icon_136fb576ef1a1b0200bfd6ea4027f671);
+            
+    
+            var marker_65498457d178b57981432b77960f59cb = L.marker(
+                [30.635531, 76.740481],
+                {
+}
+            ).addTo(feature_group_4293efe0a65a6994ca48f47208a2cba7);
+        
+    
+            var icon_47f1599e790cdc57e59bbc2d5b9858c7 = L.AwesomeMarkers.icon(
+                {
+  "markerColor": "blue",
+  "iconColor": "white",
+  "icon": "video-camera",
+  "prefix": "fa",
+  "extraClasses": "fa-rotate-0",
+}
+            );
+        
+    
+        var popup_ef365dd6ed8edbb03f9dc91ca87e5bc2 = L.popup({
+  "maxWidth": 380,
+});
+
+        
+            
+                var html_84bb4b8e3643f7353d67eb2e552e2ab7 = $(`<div id="html_84bb4b8e3643f7353d67eb2e552e2ab7" style="width: 100.0%; height: 100.0%;"><div style='font-family:monospace;font-size:12px;min-width:270px'><b>📹 2026-02-23_19-02-35.mp4</b><hr style='margin:4px 0'><b>Device:</b> 2026-02-23-cam &nbsp; <b>Date:</b> 23-02-2026<br><b>Frames:</b> 64 (16.0s)&nbsp; <b>Proc time:</b> 20.1s<br><b>GPS:</b> (30.635531, 76.740481)<br><b>Data quality:</b> good<hr style='margin:4px 0'><b>Roughness:</b> 0.0004&nbsp; <b>Comfort:</b> 79.4/100<br><b>Velocity:</b> 20.1 km/h<br><b>Hex damage:</b> 8a3d16a4cd5ffff<br><b>Hex congestion:</b> 8c3d16a4cd587ff</div></div>`)[0];
+                popup_ef365dd6ed8edbb03f9dc91ca87e5bc2.setContent(html_84bb4b8e3643f7353d67eb2e552e2ab7);
+            
+        
+
+        marker_65498457d178b57981432b77960f59cb.bindPopup(popup_ef365dd6ed8edbb03f9dc91ca87e5bc2)
+        ;
+
+        
+    
+    
+            marker_65498457d178b57981432b77960f59cb.bindTooltip(
+                `<div>
+                     2026-02-23_19-02-35.mp4
+                 </div>`,
+                {
+  "sticky": true,
+}
+            );
+        
+    
+                marker_65498457d178b57981432b77960f59cb.setIcon(icon_47f1599e790cdc57e59bbc2d5b9858c7);
+            
+    
+            var marker_647325d30c738b995933647c6dae0f9d = L.marker(
+                [30.636634, 76.742749],
+                {
+}
+            ).addTo(feature_group_4293efe0a65a6994ca48f47208a2cba7);
+        
+    
+            var icon_6cc8227a064748dea08e9b48cf5fe050 = L.AwesomeMarkers.icon(
+                {
+  "markerColor": "blue",
+  "iconColor": "white",
+  "icon": "video-camera",
+  "prefix": "fa",
+  "extraClasses": "fa-rotate-0",
+}
+            );
+        
+    
+        var popup_d25921ec6683fba2a2e1adcf0d8cdad0 = L.popup({
+  "maxWidth": 380,
+});
+
+        
+            
+                var html_114e77fa19977e450730da54c364bf38 = $(`<div id="html_114e77fa19977e450730da54c364bf38" style="width: 100.0%; height: 100.0%;"><div style='font-family:monospace;font-size:12px;min-width:270px'><b>📹 2026-02-23_19-02-47.mp4</b><hr style='margin:4px 0'><b>Device:</b> 2026-02-23-cam &nbsp; <b>Date:</b> 23-02-2026<br><b>Frames:</b> 42 (10.5s)&nbsp; <b>Proc time:</b> 13.0s<br><b>GPS:</b> (30.636634, 76.742749)<br><b>Data quality:</b> good<hr style='margin:4px 0'><b>Roughness:</b> 0.0004&nbsp; <b>Comfort:</b> 79.4/100<br><b>Velocity:</b> 20.1 km/h<br><b>Hex damage:</b> 8a3d16a4c897fff<br><b>Hex congestion:</b> 8c3d16a4c8931ff</div></div>`)[0];
+                popup_d25921ec6683fba2a2e1adcf0d8cdad0.setContent(html_114e77fa19977e450730da54c364bf38);
+            
+        
+
+        marker_647325d30c738b995933647c6dae0f9d.bindPopup(popup_d25921ec6683fba2a2e1adcf0d8cdad0)
+        ;
+
+        
+    
+    
+            marker_647325d30c738b995933647c6dae0f9d.bindTooltip(
+                `<div>
+                     2026-02-23_19-02-47.mp4
+                 </div>`,
+                {
+  "sticky": true,
+}
+            );
+        
+    
+                marker_647325d30c738b995933647c6dae0f9d.setIcon(icon_6cc8227a064748dea08e9b48cf5fe050);
+            
+    
+            var marker_0f43f981056be8c4f599b53fcb76eb8a = L.marker(
+                [30.637764, 76.744473],
+                {
+}
+            ).addTo(feature_group_4293efe0a65a6994ca48f47208a2cba7);
+        
+    
+            var icon_4285afe18b4060a21e72192ef3d45e1d = L.AwesomeMarkers.icon(
+                {
+  "markerColor": "blue",
+  "iconColor": "white",
+  "icon": "video-camera",
+  "prefix": "fa",
+  "extraClasses": "fa-rotate-0",
+}
+            );
+        
+    
+        var popup_98e60ef6e5e8f3f1763670a10469534d = L.popup({
+  "maxWidth": 380,
+});
+
+        
+            
+                var html_3ab29f4e3a2fd5be57e8c8aff26e1e48 = $(`<div id="html_3ab29f4e3a2fd5be57e8c8aff26e1e48" style="width: 100.0%; height: 100.0%;"><div style='font-family:monospace;font-size:12px;min-width:270px'><b>📹 2026-02-23_19-02-57.mp4</b><hr style='margin:4px 0'><b>Device:</b> 2026-02-23-cam &nbsp; <b>Date:</b> 23-02-2026<br><b>Frames:</b> 32 (8.0s)&nbsp; <b>Proc time:</b> 10.3s<br><b>GPS:</b> (30.637764, 76.744473)<br><b>Data quality:</b> good<hr style='margin:4px 0'><b>Roughness:</b> 0.0004&nbsp; <b>Comfort:</b> 79.4/100<br><b>Velocity:</b> 20.1 km/h<br><b>Hex damage:</b> 8a3d16a4c88ffff<br><b>Hex congestion:</b> 8c3d16a4c88abff</div></div>`)[0];
+                popup_98e60ef6e5e8f3f1763670a10469534d.setContent(html_3ab29f4e3a2fd5be57e8c8aff26e1e48);
+            
+        
+
+        marker_0f43f981056be8c4f599b53fcb76eb8a.bindPopup(popup_98e60ef6e5e8f3f1763670a10469534d)
+        ;
+
+        
+    
+    
+            marker_0f43f981056be8c4f599b53fcb76eb8a.bindTooltip(
+                `<div>
+                     2026-02-23_19-02-57.mp4
+                 </div>`,
+                {
+  "sticky": true,
+}
+            );
+        
+    
+                marker_0f43f981056be8c4f599b53fcb76eb8a.setIcon(icon_4285afe18b4060a21e72192ef3d45e1d);
+            
+    
+            var marker_4353b96fa978cf9ca7e1ef4011192af3 = L.marker(
+                [30.638995, 76.747153],
+                {
+}
+            ).addTo(feature_group_4293efe0a65a6994ca48f47208a2cba7);
+        
+    
+            var icon_80e70de25949dfb1ac7012cc20984a23 = L.AwesomeMarkers.icon(
+                {
+  "markerColor": "blue",
+  "iconColor": "white",
+  "icon": "video-camera",
+  "prefix": "fa",
+  "extraClasses": "fa-rotate-0",
+}
+            );
+        
+    
+        var popup_ce4ed9511394ee9756d188e488ec5825 = L.popup({
+  "maxWidth": 380,
+});
+
+        
+            
+                var html_0f0f477db5e19fc07640d137e993ac03 = $(`<div id="html_0f0f477db5e19fc07640d137e993ac03" style="width: 100.0%; height: 100.0%;"><div style='font-family:monospace;font-size:12px;min-width:270px'><b>📹 2026-02-23_19-03-11.mp4</b><hr style='margin:4px 0'><b>Device:</b> 2026-02-23-cam &nbsp; <b>Date:</b> 23-02-2026<br><b>Frames:</b> 40 (10.0s)&nbsp; <b>Proc time:</b> 13.3s<br><b>GPS:</b> (30.638995, 76.747153)<br><b>Data quality:</b> good<hr style='margin:4px 0'><b>Roughness:</b> 0.0004&nbsp; <b>Comfort:</b> 79.4/100<br><b>Velocity:</b> 20.1 km/h<br><b>Hex damage:</b> 8a3d16a4c8c7fff<br><b>Hex congestion:</b> 8c3d16a4c8c33ff</div></div>`)[0];
+                popup_ce4ed9511394ee9756d188e488ec5825.setContent(html_0f0f477db5e19fc07640d137e993ac03);
+            
+        
+
+        marker_4353b96fa978cf9ca7e1ef4011192af3.bindPopup(popup_ce4ed9511394ee9756d188e488ec5825)
+        ;
+
+        
+    
+    
+            marker_4353b96fa978cf9ca7e1ef4011192af3.bindTooltip(
+                `<div>
+                     2026-02-23_19-03-11.mp4
+                 </div>`,
+                {
+  "sticky": true,
+}
+            );
+        
+    
+                marker_4353b96fa978cf9ca7e1ef4011192af3.setIcon(icon_80e70de25949dfb1ac7012cc20984a23);
+            
+    
+            var marker_6776cb40bb15b1b053c6d7b0953c4cbc = L.marker(
+                [30.640187, 76.749091],
+                {
+}
+            ).addTo(feature_group_4293efe0a65a6994ca48f47208a2cba7);
+        
+    
+            var icon_91ed32425a9d1317dba450851640fb0e = L.AwesomeMarkers.icon(
+                {
+  "markerColor": "blue",
+  "iconColor": "white",
+  "icon": "video-camera",
+  "prefix": "fa",
+  "extraClasses": "fa-rotate-0",
+}
+            );
+        
+    
+        var popup_9751ae31f3743e989826f7bf88071128 = L.popup({
+  "maxWidth": 380,
+});
+
+        
+            
+                var html_f7928f9c7f5eb919f5f9aa730f531ccd = $(`<div id="html_f7928f9c7f5eb919f5f9aa730f531ccd" style="width: 100.0%; height: 100.0%;"><div style='font-family:monospace;font-size:12px;min-width:270px'><b>📹 2026-02-23_19-03-22.mp4</b><hr style='margin:4px 0'><b>Device:</b> 2026-02-23-cam &nbsp; <b>Date:</b> 23-02-2026<br><b>Frames:</b> 34 (8.5s)&nbsp; <b>Proc time:</b> 10.6s<br><b>GPS:</b> (30.640187, 76.749091)<br><b>Data quality:</b> good<hr style='margin:4px 0'><b>Roughness:</b> 0.0004&nbsp; <b>Comfort:</b> 79.4/100<br><b>Velocity:</b> 20.1 km/h<br><b>Hex damage:</b> 8a3d16a4cbb7fff<br><b>Hex congestion:</b> 8c3d16a4cbb37ff</div></div>`)[0];
+                popup_9751ae31f3743e989826f7bf88071128.setContent(html_f7928f9c7f5eb919f5f9aa730f531ccd);
+            
+        
+
+        marker_6776cb40bb15b1b053c6d7b0953c4cbc.bindPopup(popup_9751ae31f3743e989826f7bf88071128)
+        ;
+
+        
+    
+    
+            marker_6776cb40bb15b1b053c6d7b0953c4cbc.bindTooltip(
+                `<div>
+                     2026-02-23_19-03-22.mp4
+                 </div>`,
+                {
+  "sticky": true,
+}
+            );
+        
+    
+                marker_6776cb40bb15b1b053c6d7b0953c4cbc.setIcon(icon_91ed32425a9d1317dba450851640fb0e);
+            
+    
+            var marker_58784c97b09cba1980017d274a2aeaa1 = L.marker(
+                [30.641135, 76.750703],
+                {
+}
+            ).addTo(feature_group_4293efe0a65a6994ca48f47208a2cba7);
+        
+    
+            var icon_4678d89d00887c731f66479f2953f316 = L.AwesomeMarkers.icon(
+                {
+  "markerColor": "blue",
+  "iconColor": "white",
+  "icon": "video-camera",
+  "prefix": "fa",
+  "extraClasses": "fa-rotate-0",
+}
+            );
+        
+    
+        var popup_fba52fea9e20351897856d57c5398b4f = L.popup({
+  "maxWidth": 380,
+});
+
+        
+            
+                var html_67d7eb2f911cd532a3703e1b8f8c3e6e = $(`<div id="html_67d7eb2f911cd532a3703e1b8f8c3e6e" style="width: 100.0%; height: 100.0%;"><div style='font-family:monospace;font-size:12px;min-width:270px'><b>📹 2026-02-23_19-03-31.mp4</b><hr style='margin:4px 0'><b>Device:</b> 2026-02-23-cam &nbsp; <b>Date:</b> 23-02-2026<br><b>Frames:</b> 24 (6.0s)&nbsp; <b>Proc time:</b> 7.0s<br><b>GPS:</b> (30.641135, 76.750703)<br><b>Data quality:</b> good<hr style='margin:4px 0'><b>Roughness:</b> 0.0004&nbsp; <b>Comfort:</b> 79.4/100<br><b>Velocity:</b> 20.1 km/h<br><b>Hex damage:</b> 8a3d16a4cbaffff<br><b>Hex congestion:</b> 8c3d16a4cbaa7ff</div></div>`)[0];
+                popup_fba52fea9e20351897856d57c5398b4f.setContent(html_67d7eb2f911cd532a3703e1b8f8c3e6e);
+            
+        
+
+        marker_58784c97b09cba1980017d274a2aeaa1.bindPopup(popup_fba52fea9e20351897856d57c5398b4f)
+        ;
+
+        
+    
+    
+            marker_58784c97b09cba1980017d274a2aeaa1.bindTooltip(
+                `<div>
+                     2026-02-23_19-03-31.mp4
+                 </div>`,
+                {
+  "sticky": true,
+}
+            );
+        
+    
+                marker_58784c97b09cba1980017d274a2aeaa1.setIcon(icon_4678d89d00887c731f66479f2953f316);
+            
+    
+            var marker_97a784d42a89e5b5e2676a1433614b12 = L.marker(
+                [30.642327, 76.752917],
+                {
+}
+            ).addTo(feature_group_4293efe0a65a6994ca48f47208a2cba7);
+        
+    
+            var icon_2d2835c4652b20db52b36817f74503a6 = L.AwesomeMarkers.icon(
+                {
+  "markerColor": "blue",
+  "iconColor": "white",
+  "icon": "video-camera",
+  "prefix": "fa",
+  "extraClasses": "fa-rotate-0",
+}
+            );
+        
+    
+        var popup_071090033523cb6c2df8e0127e284493 = L.popup({
+  "maxWidth": 380,
+});
+
+        
+            
+                var html_fb4d65ecfc03b95206bc0dad8f4fd23e = $(`<div id="html_fb4d65ecfc03b95206bc0dad8f4fd23e" style="width: 100.0%; height: 100.0%;"><div style='font-family:monospace;font-size:12px;min-width:270px'><b>📹 2026-02-23_19-03-43.mp4</b><hr style='margin:4px 0'><b>Device:</b> 2026-02-23-cam &nbsp; <b>Date:</b> 23-02-2026<br><b>Frames:</b> 36 (9.0s)&nbsp; <b>Proc time:</b> 11.8s<br><b>GPS:</b> (30.642327, 76.752917)<br><b>Data quality:</b> good<hr style='margin:4px 0'><b>Roughness:</b> 0.0004&nbsp; <b>Comfort:</b> 79.4/100<br><b>Velocity:</b> 20.1 km/h<br><b>Hex damage:</b> 8a3d16a4ca27fff<br><b>Hex congestion:</b> 8c3d16a4ca227ff</div></div>`)[0];
+                popup_071090033523cb6c2df8e0127e284493.setContent(html_fb4d65ecfc03b95206bc0dad8f4fd23e);
+            
+        
+
+        marker_97a784d42a89e5b5e2676a1433614b12.bindPopup(popup_071090033523cb6c2df8e0127e284493)
+        ;
+
+        
+    
+    
+            marker_97a784d42a89e5b5e2676a1433614b12.bindTooltip(
+                `<div>
+                     2026-02-23_19-03-43.mp4
+                 </div>`,
+                {
+  "sticky": true,
+}
+            );
+        
+    
+                marker_97a784d42a89e5b5e2676a1433614b12.setIcon(icon_2d2835c4652b20db52b36817f74503a6);
+            
+    
+            var marker_621e141fc89cee3ff53e4fd8e648354b = L.marker(
+                [30.642143, 76.75438],
+                {
+}
+            ).addTo(feature_group_4293efe0a65a6994ca48f47208a2cba7);
+        
+    
+            var icon_bb43604bfd25ad0d2a14a3bf65192b16 = L.AwesomeMarkers.icon(
+                {
+  "markerColor": "blue",
+  "iconColor": "white",
+  "icon": "video-camera",
+  "prefix": "fa",
+  "extraClasses": "fa-rotate-0",
+}
+            );
+        
+    
+        var popup_cb124511304c7a116e347b47419daab5 = L.popup({
+  "maxWidth": 380,
+});
+
+        
+            
+                var html_22a885651f67b0cb4bcd23fbe785d159 = $(`<div id="html_22a885651f67b0cb4bcd23fbe785d159" style="width: 100.0%; height: 100.0%;"><div style='font-family:monospace;font-size:12px;min-width:270px'><b>📹 2026-02-23_19-03-55.mp4</b><hr style='margin:4px 0'><b>Device:</b> 2026-02-23-cam &nbsp; <b>Date:</b> 23-02-2026<br><b>Frames:</b> 38 (9.5s)&nbsp; <b>Proc time:</b> 12.2s<br><b>GPS:</b> (30.642143, 76.754380)<br><b>Data quality:</b> good<hr style='margin:4px 0'><b>Roughness:</b> 0.0004&nbsp; <b>Comfort:</b> 79.4/100<br><b>Velocity:</b> 20.1 km/h<br><b>Hex damage:</b> 8a3d16a4ca0ffff<br><b>Hex congestion:</b> 8c3d16a4ca013ff</div></div>`)[0];
+                popup_cb124511304c7a116e347b47419daab5.setContent(html_22a885651f67b0cb4bcd23fbe785d159);
+            
+        
+
+        marker_621e141fc89cee3ff53e4fd8e648354b.bindPopup(popup_cb124511304c7a116e347b47419daab5)
+        ;
+
+        
+    
+    
+            marker_621e141fc89cee3ff53e4fd8e648354b.bindTooltip(
+                `<div>
+                     2026-02-23_19-03-55.mp4
+                 </div>`,
+                {
+  "sticky": true,
+}
+            );
+        
+    
+                marker_621e141fc89cee3ff53e4fd8e648354b.setIcon(icon_bb43604bfd25ad0d2a14a3bf65192b16);
+            
+    
+            var marker_851a7146c529e7b08e2dcb866d0d2831 = L.marker(
+                [30.641277, 76.755104],
+                {
+}
+            ).addTo(feature_group_4293efe0a65a6994ca48f47208a2cba7);
+        
+    
+            var icon_dd0cc8801a2317fe7ebd8b9b29ff74fc = L.AwesomeMarkers.icon(
+                {
+  "markerColor": "blue",
+  "iconColor": "white",
+  "icon": "video-camera",
+  "prefix": "fa",
+  "extraClasses": "fa-rotate-0",
+}
+            );
+        
+    
+        var popup_fc188c5fa79a6e7c654ae945cd8c6a0a = L.popup({
+  "maxWidth": 380,
+});
+
+        
+            
+                var html_fd0127e320c85d25612789e7b7c359b2 = $(`<div id="html_fd0127e320c85d25612789e7b7c359b2" style="width: 100.0%; height: 100.0%;"><div style='font-family:monospace;font-size:12px;min-width:270px'><b>📹 2026-02-23_19-04-01.mp4</b><hr style='margin:4px 0'><b>Device:</b> 2026-02-23-cam &nbsp; <b>Date:</b> 23-02-2026<br><b>Frames:</b> 12 (3.0s)&nbsp; <b>Proc time:</b> 4.3s<br><b>GPS:</b> (30.641277, 76.755104)<br><b>Data quality:</b> good<hr style='margin:4px 0'><b>Roughness:</b> 0.0004&nbsp; <b>Comfort:</b> 79.4/100<br><b>Velocity:</b> 20.1 km/h<br><b>Hex damage:</b> 8a3d16a4cae7fff<br><b>Hex congestion:</b> 8c3d16a4ca193ff</div></div>`)[0];
+                popup_fc188c5fa79a6e7c654ae945cd8c6a0a.setContent(html_fd0127e320c85d25612789e7b7c359b2);
+            
+        
+
+        marker_851a7146c529e7b08e2dcb866d0d2831.bindPopup(popup_fc188c5fa79a6e7c654ae945cd8c6a0a)
+        ;
+
+        
+    
+    
+            marker_851a7146c529e7b08e2dcb866d0d2831.bindTooltip(
+                `<div>
+                     2026-02-23_19-04-01.mp4
+                 </div>`,
+                {
+  "sticky": true,
+}
+            );
+        
+    
+                marker_851a7146c529e7b08e2dcb866d0d2831.setIcon(icon_dd0cc8801a2317fe7ebd8b9b29ff74fc);
+            
+    
+            var marker_ca37e5a661c7f72851666c0667295ba6 = L.marker(
+                [30.640191, 76.756279],
+                {
+}
+            ).addTo(feature_group_4293efe0a65a6994ca48f47208a2cba7);
+        
+    
+            var icon_c1f5126620dd812ee58900f26e06bbc9 = L.AwesomeMarkers.icon(
+                {
+  "markerColor": "blue",
+  "iconColor": "white",
+  "icon": "video-camera",
+  "prefix": "fa",
+  "extraClasses": "fa-rotate-0",
+}
+            );
+        
+    
+        var popup_5130d70dec5ec294cdf84177dbee483e = L.popup({
+  "maxWidth": 380,
+});
+
+        
+            
+                var html_7c84521ca61ccde65eaf2f53c81fc2de = $(`<div id="html_7c84521ca61ccde65eaf2f53c81fc2de" style="width: 100.0%; height: 100.0%;"><div style='font-family:monospace;font-size:12px;min-width:270px'><b>📹 2026-02-23_19-04-10.mp4</b><hr style='margin:4px 0'><b>Device:</b> 2026-02-23-cam &nbsp; <b>Date:</b> 23-02-2026<br><b>Frames:</b> 33 (8.2s)&nbsp; <b>Proc time:</b> 11.2s<br><b>GPS:</b> (30.640191, 76.756279)<br><b>Data quality:</b> good<hr style='margin:4px 0'><b>Roughness:</b> 0.0004&nbsp; <b>Comfort:</b> 79.4/100<br><b>Velocity:</b> 20.1 km/h<br><b>Hex damage:</b> 8a3d16a4cac7fff<br><b>Hex congestion:</b> 8c3d16a4cac47ff</div></div>`)[0];
+                popup_5130d70dec5ec294cdf84177dbee483e.setContent(html_7c84521ca61ccde65eaf2f53c81fc2de);
+            
+        
+
+        marker_ca37e5a661c7f72851666c0667295ba6.bindPopup(popup_5130d70dec5ec294cdf84177dbee483e)
+        ;
+
+        
+    
+    
+            marker_ca37e5a661c7f72851666c0667295ba6.bindTooltip(
+                `<div>
+                     2026-02-23_19-04-10.mp4
+                 </div>`,
+                {
+  "sticky": true,
+}
+            );
+        
+    
+                marker_ca37e5a661c7f72851666c0667295ba6.setIcon(icon_c1f5126620dd812ee58900f26e06bbc9);
+            
+    
+            var marker_74a9b4d9fbe6093b7019a124ffd6a74f = L.marker(
+                [30.638944, 76.757602],
+                {
+}
+            ).addTo(feature_group_4293efe0a65a6994ca48f47208a2cba7);
+        
+    
+            var icon_b0d4012747e667056d793353129c5891 = L.AwesomeMarkers.icon(
+                {
+  "markerColor": "blue",
+  "iconColor": "white",
+  "icon": "video-camera",
+  "prefix": "fa",
+  "extraClasses": "fa-rotate-0",
+}
+            );
+        
+    
+        var popup_0b3f7e0a7609762ea3633b911a88d76d = L.popup({
+  "maxWidth": 380,
+});
+
+        
+            
+                var html_c7c96db0124b0b5109c161aabcdcb7f9 = $(`<div id="html_c7c96db0124b0b5109c161aabcdcb7f9" style="width: 100.0%; height: 100.0%;"><div style='font-family:monospace;font-size:12px;min-width:270px'><b>📹 2026-02-23_19-04-19.mp4</b><hr style='margin:4px 0'><b>Device:</b> 2026-02-23-cam &nbsp; <b>Date:</b> 23-02-2026<br><b>Frames:</b> 25 (6.2s)&nbsp; <b>Proc time:</b> 8.8s<br><b>GPS:</b> (30.638944, 76.757602)<br><b>Data quality:</b> good<hr style='margin:4px 0'><b>Roughness:</b> 0.0004&nbsp; <b>Comfort:</b> 79.4/100<br><b>Velocity:</b> 20.1 km/h<br><b>Hex damage:</b> 8a3d16a4cadffff<br><b>Hex congestion:</b> 8c3d16a4cad87ff</div></div>`)[0];
+                popup_0b3f7e0a7609762ea3633b911a88d76d.setContent(html_c7c96db0124b0b5109c161aabcdcb7f9);
+            
+        
+
+        marker_74a9b4d9fbe6093b7019a124ffd6a74f.bindPopup(popup_0b3f7e0a7609762ea3633b911a88d76d)
+        ;
+
+        
+    
+    
+            marker_74a9b4d9fbe6093b7019a124ffd6a74f.bindTooltip(
+                `<div>
+                     2026-02-23_19-04-19.mp4
+                 </div>`,
+                {
+  "sticky": true,
+}
+            );
+        
+    
+                marker_74a9b4d9fbe6093b7019a124ffd6a74f.setIcon(icon_b0d4012747e667056d793353129c5891);
+            
+    
+            var marker_1804c76ab0c13de031b546eedba75f10 = L.marker(
+                [30.638178, 76.758558],
+                {
+}
+            ).addTo(feature_group_4293efe0a65a6994ca48f47208a2cba7);
+        
+    
+            var icon_4f6d4bd64ef2c9af5a69367573a182b9 = L.AwesomeMarkers.icon(
+                {
+  "markerColor": "blue",
+  "iconColor": "white",
+  "icon": "video-camera",
+  "prefix": "fa",
+  "extraClasses": "fa-rotate-0",
+}
+            );
+        
+    
+        var popup_7d4607143973faa55fac6fa8d00d6949 = L.popup({
+  "maxWidth": 380,
+});
+
+        
+            
+                var html_472c98a782c632c8bd2c82e38409f373 = $(`<div id="html_472c98a782c632c8bd2c82e38409f373" style="width: 100.0%; height: 100.0%;"><div style='font-family:monospace;font-size:12px;min-width:270px'><b>📹 2026-02-23_19-04-25.mp4</b><hr style='margin:4px 0'><b>Device:</b> 2026-02-23-cam &nbsp; <b>Date:</b> 23-02-2026<br><b>Frames:</b> 15 (3.8s)&nbsp; <b>Proc time:</b> 5.1s<br><b>GPS:</b> (30.638178, 76.758558)<br><b>Data quality:</b> good<hr style='margin:4px 0'><b>Roughness:</b> 0.0004&nbsp; <b>Comfort:</b> 79.4/100<br><b>Velocity:</b> 20.1 km/h<br><b>Hex damage:</b> 8a3d16a4c377fff<br><b>Hex congestion:</b> 8c3d16a4c3703ff</div></div>`)[0];
+                popup_7d4607143973faa55fac6fa8d00d6949.setContent(html_472c98a782c632c8bd2c82e38409f373);
+            
+        
+
+        marker_1804c76ab0c13de031b546eedba75f10.bindPopup(popup_7d4607143973faa55fac6fa8d00d6949)
+        ;
+
+        
+    
+    
+            marker_1804c76ab0c13de031b546eedba75f10.bindTooltip(
+                `<div>
+                     2026-02-23_19-04-25.mp4
+                 </div>`,
+                {
+  "sticky": true,
+}
+            );
+        
+    
+                marker_1804c76ab0c13de031b546eedba75f10.setIcon(icon_4f6d4bd64ef2c9af5a69367573a182b9);
+            
+    
+            var marker_f5aa9f1a804c96e9e7b4d645e57b18d0 = L.marker(
+                [30.637047, 76.760024],
+                {
+}
+            ).addTo(feature_group_4293efe0a65a6994ca48f47208a2cba7);
+        
+    
+            var icon_6b18c967a21c30d819c9b796169f6c6e = L.AwesomeMarkers.icon(
+                {
+  "markerColor": "blue",
+  "iconColor": "white",
+  "icon": "video-camera",
+  "prefix": "fa",
+  "extraClasses": "fa-rotate-0",
+}
+            );
+        
+    
+        var popup_f4e5baba91054b757c723454e20e4ef6 = L.popup({
+  "maxWidth": 380,
+});
+
+        
+            
+                var html_09c07c165008274bf9e0997ff689715b = $(`<div id="html_09c07c165008274bf9e0997ff689715b" style="width: 100.0%; height: 100.0%;"><div style='font-family:monospace;font-size:12px;min-width:270px'><b>📹 2026-02-23_19-04-34.mp4</b><hr style='margin:4px 0'><b>Device:</b> 2026-02-23-cam &nbsp; <b>Date:</b> 23-02-2026<br><b>Frames:</b> 37 (9.2s)&nbsp; <b>Proc time:</b> 11.7s<br><b>GPS:</b> (30.637047, 76.760024)<br><b>Data quality:</b> good<hr style='margin:4px 0'><b>Roughness:</b> 0.0004&nbsp; <b>Comfort:</b> 79.4/100<br><b>Velocity:</b> 20.1 km/h<br><b>Hex damage:</b> 8a3d16a4c35ffff<br><b>Hex congestion:</b> 8c3d16a4c35e1ff</div></div>`)[0];
+                popup_f4e5baba91054b757c723454e20e4ef6.setContent(html_09c07c165008274bf9e0997ff689715b);
+            
+        
+
+        marker_f5aa9f1a804c96e9e7b4d645e57b18d0.bindPopup(popup_f4e5baba91054b757c723454e20e4ef6)
+        ;
+
+        
+    
+    
+            marker_f5aa9f1a804c96e9e7b4d645e57b18d0.bindTooltip(
+                `<div>
+                     2026-02-23_19-04-34.mp4
+                 </div>`,
+                {
+  "sticky": true,
+}
+            );
+        
+    
+                marker_f5aa9f1a804c96e9e7b4d645e57b18d0.setIcon(icon_6b18c967a21c30d819c9b796169f6c6e);
+            
+    
+            feature_group_4293efe0a65a6994ca48f47208a2cba7.addTo(map_774f6c81306a766f024320b580a95702);
+        
+    
+            var feature_group_234334e3700b685beb94dae3c21a9269 = L.featureGroup(
+                {
+}
+            );
+        
+    
+            feature_group_234334e3700b685beb94dae3c21a9269.addTo(map_774f6c81306a766f024320b580a95702);
+        
+    
+            var feature_group_2ab0a7194c2b5d59ef795594d6dbb506 = L.featureGroup(
+                {
+}
+            );
+        
+    
+            var polygon_ac21bc472439010335ad2982245f100a = L.polygon(
+                [[30.63183070134924, 76.7260530456242], [30.631136995909916, 76.72611523197199], [30.630845391498646, 76.72687046517032], [30.631247485149437, 76.72756352085773], [30.631941191041054, 76.72750134983814], [30.63223280282969, 76.7267461078029]],
+                {"bubblingMouseEvents": true, "color": "green", "dashArray": null, "dashOffset": null, "fill": true, "fillColor": "green", "fillOpacity": 0.35, "fillRule": "evenodd", "lineCap": "round", "lineJoin": "round", "noClip": false, "opacity": 1.0, "smoothFactor": 1.0, "stroke": true, "weight": 2}
+            ).addTo(feature_group_2ab0a7194c2b5d59ef795594d6dbb506);
+        
+    
+        var popup_635cb679a8bdd7b26b846ad57a6167b4 = L.popup({
+  "maxWidth": 380,
+});
+
+        
+            
+                var html_3710ed0acbfa0150316fc36685c6e50f = $(`<div id="html_3710ed0acbfa0150316fc36685c6e50f" style="width: 100.0%; height: 100.0%;"><div style='font-family:monospace;font-size:12px;min-width:250px'><b>🔴 Damage Hex</b>  <small>8a3d16a41b8ffff</small><hr style='margin:4px 0'><b>Potholes:</b> 0 &nbsp; <b>Cracks:</b> 0<br><b>Damage area avg:</b> 0.000000<br><b>Severity:</b> <b style='color:green'>0.0</b><br><b>Roughness:</b> 0.0004<br><b>Ride comfort:</b> 79.4/100<br><b>Videos (1):</b> ["2026-02-23_19-01-18.mp4"]</div></div>`)[0];
+                popup_635cb679a8bdd7b26b846ad57a6167b4.setContent(html_3710ed0acbfa0150316fc36685c6e50f);
+            
+        
+
+        polygon_ac21bc472439010335ad2982245f100a.bindPopup(popup_635cb679a8bdd7b26b846ad57a6167b4)
+        ;
+
+        
+    
+    
+            polygon_ac21bc472439010335ad2982245f100a.bindTooltip(
+                `<div>
+                     Hex: 0 potholes | sev=0
+                 </div>`,
+                {
+  "sticky": true,
+}
+            );
+        
+    
+            var polygon_1ec9a4cf5fb233a5d58ed880a8a4e070 = L.polygon(
+                [[30.630845391498646, 76.72687046517032], [30.63015169291721, 76.72693264187782], [30.62986008753446, 76.72768785894499], [30.630262173355735, 76.72838090814086], [30.63095587238918, 76.72831874676115], [30.631247485149437, 76.72756352085773]],
+                {"bubblingMouseEvents": true, "color": "red", "dashArray": null, "dashOffset": null, "fill": true, "fillColor": "red", "fillOpacity": 0.35, "fillRule": "evenodd", "lineCap": "round", "lineJoin": "round", "noClip": false, "opacity": 1.0, "smoothFactor": 1.0, "stroke": true, "weight": 2}
+            ).addTo(feature_group_2ab0a7194c2b5d59ef795594d6dbb506);
+        
+    
+        var popup_ed3dd90d27b2bb66587188e89830e9f9 = L.popup({
+  "maxWidth": 380,
+});
+
+        
+            
+                var html_e96d26d67f0aec3befd4cdb0da40546a = $(`<div id="html_e96d26d67f0aec3befd4cdb0da40546a" style="width: 100.0%; height: 100.0%;"><div style='font-family:monospace;font-size:12px;min-width:250px'><b>🔴 Damage Hex</b>  <small>8a3d16a41aa7fff</small><hr style='margin:4px 0'><b>Potholes:</b> 33 &nbsp; <b>Cracks:</b> 0<br><b>Damage area avg:</b> 0.103150<br><b>Severity:</b> <b style='color:red'>100.0</b><br><b>Roughness:</b> 0.0004<br><b>Ride comfort:</b> 79.4/100<br><b>Videos (1):</b> ["2026-02-23_19-01-24.mp4"]</div></div>`)[0];
+                popup_ed3dd90d27b2bb66587188e89830e9f9.setContent(html_e96d26d67f0aec3befd4cdb0da40546a);
+            
+        
+
+        polygon_1ec9a4cf5fb233a5d58ed880a8a4e070.bindPopup(popup_ed3dd90d27b2bb66587188e89830e9f9)
+        ;
+
+        
+    
+    
+            polygon_1ec9a4cf5fb233a5d58ed880a8a4e070.bindTooltip(
+                `<div>
+                     Hex: 33 potholes | sev=100
+                 </div>`,
+                {
+  "sticky": true,
+}
+            );
+        
+    
+            var polygon_c0cfd9e7e98bc97dd08ed22ee210da26 = L.polygon(
+                [[30.632382987341625, 76.73329457405336], [30.63168927964638, 76.73335668375923], [30.631397633492334, 76.73411188047326], [30.63179968765469, 76.734804976315], [30.632493395799465, 76.73474288193779], [30.632785049332448, 76.73398767639016]],
+                {"bubblingMouseEvents": true, "color": "red", "dashArray": null, "dashOffset": null, "fill": true, "fillColor": "red", "fillOpacity": 0.35, "fillRule": "evenodd", "lineCap": "round", "lineJoin": "round", "noClip": false, "opacity": 1.0, "smoothFactor": 1.0, "stroke": true, "weight": 2}
+            ).addTo(feature_group_2ab0a7194c2b5d59ef795594d6dbb506);
+        
+    
+        var popup_5570fe4954830369f5d19666cb152962 = L.popup({
+  "maxWidth": 380,
+});
+
+        
+            
+                var html_36a5a31deced73e0755f46a4db8010ec = $(`<div id="html_36a5a31deced73e0755f46a4db8010ec" style="width: 100.0%; height: 100.0%;"><div style='font-family:monospace;font-size:12px;min-width:250px'><b>🔴 Damage Hex</b>  <small>8a3d16a4cdb7fff</small><hr style='margin:4px 0'><b>Potholes:</b> 68 &nbsp; <b>Cracks:</b> 0<br><b>Damage area avg:</b> 0.103380<br><b>Severity:</b> <b style='color:red'>100.0</b><br><b>Roughness:</b> 0.0004<br><b>Ride comfort:</b> 79.4/100<br><b>Videos (1):</b> ["2026-02-23_19-01-58.mp4"]</div></div>`)[0];
+                popup_5570fe4954830369f5d19666cb152962.setContent(html_36a5a31deced73e0755f46a4db8010ec);
+            
+        
+
+        polygon_c0cfd9e7e98bc97dd08ed22ee210da26.bindPopup(popup_5570fe4954830369f5d19666cb152962)
+        ;
+
+        
+    
+    
+            polygon_c0cfd9e7e98bc97dd08ed22ee210da26.bindTooltip(
+                `<div>
+                     Hex: 68 potholes | sev=100
+                 </div>`,
+                {
+  "sticky": true,
+}
+            );
+        
+    
+            var polygon_556144e5a79f09741e2d0eb509365fc5 = L.polygon(
+                [[30.63358916534449, 76.73537390361733], [30.632895449891343, 76.73543599230358], [30.632603788010133, 76.7361911905508], [30.633005834202724, 76.73688430894467], [30.633699550104588, 76.73682223558771], [30.633991219365242, 76.73606702850753]],
+                {"bubblingMouseEvents": true, "color": "red", "dashArray": null, "dashOffset": null, "fill": true, "fillColor": "red", "fillOpacity": 0.35, "fillRule": "evenodd", "lineCap": "round", "lineJoin": "round", "noClip": false, "opacity": 1.0, "smoothFactor": 1.0, "stroke": true, "weight": 2}
+            ).addTo(feature_group_2ab0a7194c2b5d59ef795594d6dbb506);
+        
+    
+        var popup_a19324bd1a8a0b6b1e72d434c09ac9f2 = L.popup({
+  "maxWidth": 380,
+});
+
+        
+            
+                var html_f270159519623bf3252b1abd04b5ae68 = $(`<div id="html_f270159519623bf3252b1abd04b5ae68" style="width: 100.0%; height: 100.0%;"><div style='font-family:monospace;font-size:12px;min-width:250px'><b>🔴 Damage Hex</b>  <small>8a3d16a4cdaffff</small><hr style='margin:4px 0'><b>Potholes:</b> 62 &nbsp; <b>Cracks:</b> 0<br><b>Damage area avg:</b> 0.126648<br><b>Severity:</b> <b style='color:red'>100.0</b><br><b>Roughness:</b> 0.0004<br><b>Ride comfort:</b> 79.4/100<br><b>Videos (1):</b> ["2026-02-23_19-02-10.mp4"]</div></div>`)[0];
+                popup_a19324bd1a8a0b6b1e72d434c09ac9f2.setContent(html_f270159519623bf3252b1abd04b5ae68);
+            
+        
+
+        polygon_556144e5a79f09741e2d0eb509365fc5.bindPopup(popup_a19324bd1a8a0b6b1e72d434c09ac9f2)
+        ;
+
+        
+    
+    
+            polygon_556144e5a79f09741e2d0eb509365fc5.bindTooltip(
+                `<div>
+                     Hex: 62 potholes | sev=100
+                 </div>`,
+                {
+  "sticky": true,
+}
+            );
+        
+    
+            var polygon_e5a77efa8b6b7592c244412f98695a35 = L.polygon(
+                [[30.633699550104588, 76.73682223558771], [30.633005834202724, 76.73688430894467], [30.6327141639735, 76.73763949989048], [30.633116202266468, 76.73833262631159], [30.633809918616475, 76.73827056828402], [30.634101596225456, 76.73751536850591]],
+                {"bubblingMouseEvents": true, "color": "red", "dashArray": null, "dashOffset": null, "fill": true, "fillColor": "red", "fillOpacity": 0.35, "fillRule": "evenodd", "lineCap": "round", "lineJoin": "round", "noClip": false, "opacity": 1.0, "smoothFactor": 1.0, "stroke": true, "weight": 2}
+            ).addTo(feature_group_2ab0a7194c2b5d59ef795594d6dbb506);
+        
+    
+        var popup_f37ccbad86c77f83f6dc2456ae0fda19 = L.popup({
+  "maxWidth": 380,
+});
+
+        
+            
+                var html_451e2ef561f8cba3185d82fc5c309fd5 = $(`<div id="html_451e2ef561f8cba3185d82fc5c309fd5" style="width: 100.0%; height: 100.0%;"><div style='font-family:monospace;font-size:12px;min-width:250px'><b>🔴 Damage Hex</b>  <small>8a3d16a4cc37fff</small><hr style='margin:4px 0'><b>Potholes:</b> 40 &nbsp; <b>Cracks:</b> 0<br><b>Damage area avg:</b> 0.086968<br><b>Severity:</b> <b style='color:red'>100.0</b><br><b>Roughness:</b> 0.0004<br><b>Ride comfort:</b> 79.4/100<br><b>Videos (1):</b> ["2026-02-23_19-02-19.mp4"]</div></div>`)[0];
+                popup_f37ccbad86c77f83f6dc2456ae0fda19.setContent(html_451e2ef561f8cba3185d82fc5c309fd5);
+            
+        
+
+        polygon_e5a77efa8b6b7592c244412f98695a35.bindPopup(popup_f37ccbad86c77f83f6dc2456ae0fda19)
+        ;
+
+        
+    
+    
+            polygon_e5a77efa8b6b7592c244412f98695a35.bindTooltip(
+                `<div>
+                     Hex: 40 potholes | sev=100
+                 </div>`,
+                {
+  "sticky": true,
+}
+            );
+        
+    
+            var polygon_75e2d14c7d9e89dc8d1b8c31b72a4bfc = L.polygon(
+                [[30.63600144960649, 76.73953276572172], [30.635307718642224, 76.73959481236405], [30.635016025304864, 76.74035001367076], [30.635418055551444, 76.74104317716677], [30.636111786962775, 76.74098114585497], [30.636403487680564, 76.74022593571662]],
+                {"bubblingMouseEvents": true, "color": "red", "dashArray": null, "dashOffset": null, "fill": true, "fillColor": "red", "fillOpacity": 0.35, "fillRule": "evenodd", "lineCap": "round", "lineJoin": "round", "noClip": false, "opacity": 1.0, "smoothFactor": 1.0, "stroke": true, "weight": 2}
+            ).addTo(feature_group_2ab0a7194c2b5d59ef795594d6dbb506);
+        
+    
+        var popup_8aef422c241f57d280fa2e211f6c2e1e = L.popup({
+  "maxWidth": 380,
+});
+
+        
+            
+                var html_0fa5608e031d671850fb2364b58e0501 = $(`<div id="html_0fa5608e031d671850fb2364b58e0501" style="width: 100.0%; height: 100.0%;"><div style='font-family:monospace;font-size:12px;min-width:250px'><b>🔴 Damage Hex</b>  <small>8a3d16a4cd5ffff</small><hr style='margin:4px 0'><b>Potholes:</b> 131 &nbsp; <b>Cracks:</b> 0<br><b>Damage area avg:</b> 0.115543<br><b>Severity:</b> <b style='color:red'>100.0</b><br><b>Roughness:</b> 0.0004<br><b>Ride comfort:</b> 79.4/100<br><b>Videos (1):</b> ["2026-02-23_19-02-35.mp4"]</div></div>`)[0];
+                popup_8aef422c241f57d280fa2e211f6c2e1e.setContent(html_0fa5608e031d671850fb2364b58e0501);
+            
+        
+
+        polygon_75e2d14c7d9e89dc8d1b8c31b72a4bfc.bindPopup(popup_8aef422c241f57d280fa2e211f6c2e1e)
+        ;
+
+        
+    
+    
+            polygon_75e2d14c7d9e89dc8d1b8c31b72a4bfc.bindTooltip(
+                `<div>
+                     Hex: 131 potholes | sev=100
+                 </div>`,
+                {
+  "sticky": true,
+}
+            );
+        
+    
+            var polygon_caa30cfa99090cc7ce7310cdec6c8d23 = L.polygon(
+                [[30.63720755585263, 76.74161229825782], [30.63651381713515, 76.74167432387584], [30.636222108068825, 76.74242952670888], [30.63662413033915, 76.74312271275483], [30.63731786950288, 76.74306070246799], [30.63760958595014, 76.74230549080397]],
+                {"bubblingMouseEvents": true, "color": "red", "dashArray": null, "dashOffset": null, "fill": true, "fillColor": "red", "fillOpacity": 0.35, "fillRule": "evenodd", "lineCap": "round", "lineJoin": "round", "noClip": false, "opacity": 1.0, "smoothFactor": 1.0, "stroke": true, "weight": 2}
+            ).addTo(feature_group_2ab0a7194c2b5d59ef795594d6dbb506);
+        
+    
+        var popup_9791e5d1a17d0bcbc0af560317f96bfa = L.popup({
+  "maxWidth": 380,
+});
+
+        
+            
+                var html_59bd2ec4694ed1a321f91297d3d6df8f = $(`<div id="html_59bd2ec4694ed1a321f91297d3d6df8f" style="width: 100.0%; height: 100.0%;"><div style='font-family:monospace;font-size:12px;min-width:250px'><b>🔴 Damage Hex</b>  <small>8a3d16a4c897fff</small><hr style='margin:4px 0'><b>Potholes:</b> 59 &nbsp; <b>Cracks:</b> 0<br><b>Damage area avg:</b> 0.073208<br><b>Severity:</b> <b style='color:red'>87.3</b><br><b>Roughness:</b> 0.0004<br><b>Ride comfort:</b> 79.4/100<br><b>Videos (1):</b> ["2026-02-23_19-02-47.mp4"]</div></div>`)[0];
+                popup_9791e5d1a17d0bcbc0af560317f96bfa.setContent(html_59bd2ec4694ed1a321f91297d3d6df8f);
+            
+        
+
+        polygon_caa30cfa99090cc7ce7310cdec6c8d23.bindPopup(popup_9791e5d1a17d0bcbc0af560317f96bfa)
+        ;
+
+        
+    
+    
+            polygon_caa30cfa99090cc7ce7310cdec6c8d23.bindTooltip(
+                `<div>
+                     Hex: 59 potholes | sev=87
+                 </div>`,
+                {
+  "sticky": true,
+}
+            );
+        
+    
+            var polygon_63a6ac0c2d81a4bad6d1716090bec086 = L.polygon(
+                [[30.6384136381669, 76.74369189844694], [30.637719891697756, 76.74375390303909], [30.637428166901856, 76.74450910739615], [30.637830181193774, 76.74520231599135], [30.638523928108338, 76.74514032673099], [30.638815660285662, 76.74438511354363]],
+                {"bubblingMouseEvents": true, "color": "red", "dashArray": null, "dashOffset": null, "fill": true, "fillColor": "red", "fillOpacity": 0.35, "fillRule": "evenodd", "lineCap": "round", "lineJoin": "round", "noClip": false, "opacity": 1.0, "smoothFactor": 1.0, "stroke": true, "weight": 2}
+            ).addTo(feature_group_2ab0a7194c2b5d59ef795594d6dbb506);
+        
+    
+        var popup_eff61329a9e0655d6ef4a7581a8cfb4a = L.popup({
+  "maxWidth": 380,
+});
+
+        
+            
+                var html_e0371f1dcc8fac65d38d21208b6b55d2 = $(`<div id="html_e0371f1dcc8fac65d38d21208b6b55d2" style="width: 100.0%; height: 100.0%;"><div style='font-family:monospace;font-size:12px;min-width:250px'><b>🔴 Damage Hex</b>  <small>8a3d16a4c88ffff</small><hr style='margin:4px 0'><b>Potholes:</b> 73 &nbsp; <b>Cracks:</b> 0<br><b>Damage area avg:</b> 0.134239<br><b>Severity:</b> <b style='color:red'>100.0</b><br><b>Roughness:</b> 0.0004<br><b>Ride comfort:</b> 79.4/100<br><b>Videos (1):</b> ["2026-02-23_19-02-57.mp4"]</div></div>`)[0];
+                popup_eff61329a9e0655d6ef4a7581a8cfb4a.setContent(html_e0371f1dcc8fac65d38d21208b6b55d2);
+            
+        
+
+        polygon_63a6ac0c2d81a4bad6d1716090bec086.bindPopup(popup_eff61329a9e0655d6ef4a7581a8cfb4a)
+        ;
+
+        
+    
+    
+            polygon_63a6ac0c2d81a4bad6d1716090bec086.bindTooltip(
+                `<div>
+                     Hex: 73 potholes | sev=100
+                 </div>`,
+                {
+  "sticky": true,
+}
+            );
+        
+    
+            var polygon_9934a17576d2968f960f736de102aeb5 = L.polygon(
+                [[30.639619696542795, 76.74577156628692], [30.63892594232356, 76.74583354985161], [30.6386342017975, 76.7465887557304], [30.63903620810884, 76.74728198687411], [30.63972996277268, 76.74722001864184], [30.640021710680667, 76.74646480393338]],
+                {"bubblingMouseEvents": true, "color": "red", "dashArray": null, "dashOffset": null, "fill": true, "fillColor": "red", "fillOpacity": 0.35, "fillRule": "evenodd", "lineCap": "round", "lineJoin": "round", "noClip": false, "opacity": 1.0, "smoothFactor": 1.0, "stroke": true, "weight": 2}
+            ).addTo(feature_group_2ab0a7194c2b5d59ef795594d6dbb506);
+        
+    
+        var popup_768e9733a645b4350febf57e4f51f461 = L.popup({
+  "maxWidth": 380,
+});
+
+        
+            
+                var html_bd1d0bc3610384432fb8f0cc580b1b65 = $(`<div id="html_bd1d0bc3610384432fb8f0cc580b1b65" style="width: 100.0%; height: 100.0%;"><div style='font-family:monospace;font-size:12px;min-width:250px'><b>🔴 Damage Hex</b>  <small>8a3d16a4c8c7fff</small><hr style='margin:4px 0'><b>Potholes:</b> 35 &nbsp; <b>Cracks:</b> 0<br><b>Damage area avg:</b> 0.095632<br><b>Severity:</b> <b style='color:red'>100.0</b><br><b>Roughness:</b> 0.0004<br><b>Ride comfort:</b> 79.4/100<br><b>Videos (1):</b> ["2026-02-23_19-03-11.mp4"]</div></div>`)[0];
+                popup_768e9733a645b4350febf57e4f51f461.setContent(html_bd1d0bc3610384432fb8f0cc580b1b65);
+            
+        
+
+        polygon_9934a17576d2968f960f736de102aeb5.bindPopup(popup_768e9733a645b4350febf57e4f51f461)
+        ;
+
+        
+    
+    
+            polygon_9934a17576d2968f960f736de102aeb5.bindTooltip(
+                `<div>
+                     Hex: 35 potholes | sev=100
+                 </div>`,
+                {
+  "sticky": true,
+}
+            );
+        
+    
+            var polygon_abaa724097b4e75a33770703e6591332 = L.polygon(
+                [[30.640825730973837, 76.74785130177555], [30.64013196900608, 76.74791326431126], [30.639840212749256, 76.7486684717095], [30.640242211077855, 76.749361725401], [30.640935973489405, 76.74929977819833], [30.641227737128663, 76.7485445619711]],
+                {"bubblingMouseEvents": true, "color": "red", "dashArray": null, "dashOffset": null, "fill": true, "fillColor": "red", "fillOpacity": 0.35, "fillRule": "evenodd", "lineCap": "round", "lineJoin": "round", "noClip": false, "opacity": 1.0, "smoothFactor": 1.0, "stroke": true, "weight": 2}
+            ).addTo(feature_group_2ab0a7194c2b5d59ef795594d6dbb506);
+        
+    
+        var popup_c568efc09e2e5aca3ba49e36d37f7b26 = L.popup({
+  "maxWidth": 380,
+});
+
+        
+            
+                var html_f1f65db7fc79b1cbc6f37648136c076f = $(`<div id="html_f1f65db7fc79b1cbc6f37648136c076f" style="width: 100.0%; height: 100.0%;"><div style='font-family:monospace;font-size:12px;min-width:250px'><b>🔴 Damage Hex</b>  <small>8a3d16a4cbb7fff</small><hr style='margin:4px 0'><b>Potholes:</b> 94 &nbsp; <b>Cracks:</b> 0<br><b>Damage area avg:</b> 0.189170<br><b>Severity:</b> <b style='color:red'>100.0</b><br><b>Roughness:</b> 0.0004<br><b>Ride comfort:</b> 79.4/100<br><b>Videos (1):</b> ["2026-02-23_19-03-22.mp4"]</div></div>`)[0];
+                popup_c568efc09e2e5aca3ba49e36d37f7b26.setContent(html_f1f65db7fc79b1cbc6f37648136c076f);
+            
+        
+
+        polygon_abaa724097b4e75a33770703e6591332.bindPopup(popup_c568efc09e2e5aca3ba49e36d37f7b26)
+        ;
+
+        
+    
+    
+            polygon_abaa724097b4e75a33770703e6591332.bindTooltip(
+                `<div>
+                     Hex: 94 potholes | sev=100
+                 </div>`,
+                {
+  "sticky": true,
+}
+            );
+        
+    
+            var polygon_5618972552a56cc5f129029aa0f96052 = L.polygon(
+                [[30.642031741453547, 76.74993110491069], [30.64133797173883, 76.74999304641582], [30.64104619975063, 76.7507482553312], [30.641448190094334, 76.75144153156977], [30.64214196025203, 76.7513796053983], [30.642433739623144, 76.75062438765458]],
+                {"bubblingMouseEvents": true, "color": "red", "dashArray": null, "dashOffset": null, "fill": true, "fillColor": "red", "fillOpacity": 0.35, "fillRule": "evenodd", "lineCap": "round", "lineJoin": "round", "noClip": false, "opacity": 1.0, "smoothFactor": 1.0, "stroke": true, "weight": 2}
+            ).addTo(feature_group_2ab0a7194c2b5d59ef795594d6dbb506);
+        
+    
+        var popup_b0f4e450fe9b780c15c0d967523f21d4 = L.popup({
+  "maxWidth": 380,
+});
+
+        
+            
+                var html_82ab7e0c913de327b433237362e0ec80 = $(`<div id="html_82ab7e0c913de327b433237362e0ec80" style="width: 100.0%; height: 100.0%;"><div style='font-family:monospace;font-size:12px;min-width:250px'><b>🔴 Damage Hex</b>  <small>8a3d16a4cbaffff</small><hr style='margin:4px 0'><b>Potholes:</b> 18 &nbsp; <b>Cracks:</b> 0<br><b>Damage area avg:</b> 0.118615<br><b>Severity:</b> <b style='color:red'>100.0</b><br><b>Roughness:</b> 0.0004<br><b>Ride comfort:</b> 79.4/100<br><b>Videos (1):</b> ["2026-02-23_19-03-31.mp4"]</div></div>`)[0];
+                popup_b0f4e450fe9b780c15c0d967523f21d4.setContent(html_82ab7e0c913de327b433237362e0ec80);
+            
+        
+
+        polygon_5618972552a56cc5f129029aa0f96052.bindPopup(popup_b0f4e450fe9b780c15c0d967523f21d4)
+        ;
+
+        
+    
+    
+            polygon_5618972552a56cc5f129029aa0f96052.bindTooltip(
+                `<div>
+                     Hex: 18 potholes | sev=100
+                 </div>`,
+                {
+  "sticky": true,
+}
+            );
+        
+    
+            var polygon_2d645941b40353ed6b6f81d638cfcd90 = L.polygon(
+                [[30.643237727975436, 76.75201097569013], [30.642543950515318, 76.75207289616313], [30.642252162795153, 76.75282810659338], [30.642654145151802, 76.75352140537827], [30.643347923054073, 76.75345950023954], [30.64363971815764, 76.75270428098163]],
+                {"bubblingMouseEvents": true, "color": "red", "dashArray": null, "dashOffset": null, "fill": true, "fillColor": "red", "fillOpacity": 0.35, "fillRule": "evenodd", "lineCap": "round", "lineJoin": "round", "noClip": false, "opacity": 1.0, "smoothFactor": 1.0, "stroke": true, "weight": 2}
+            ).addTo(feature_group_2ab0a7194c2b5d59ef795594d6dbb506);
+        
+    
+        var popup_c876076e07b8e118ba86d5a8d0ce0a12 = L.popup({
+  "maxWidth": 380,
+});
+
+        
+            
+                var html_ebdcbab703d74e74bba2525fc031886b = $(`<div id="html_ebdcbab703d74e74bba2525fc031886b" style="width: 100.0%; height: 100.0%;"><div style='font-family:monospace;font-size:12px;min-width:250px'><b>🔴 Damage Hex</b>  <small>8a3d16a4ca27fff</small><hr style='margin:4px 0'><b>Potholes:</b> 84 &nbsp; <b>Cracks:</b> 0<br><b>Damage area avg:</b> 0.087395<br><b>Severity:</b> <b style='color:red'>100.0</b><br><b>Roughness:</b> 0.0004<br><b>Ride comfort:</b> 79.4/100<br><b>Videos (1):</b> ["2026-02-23_19-03-43.mp4"]</div></div>`)[0];
+                popup_c876076e07b8e118ba86d5a8d0ce0a12.setContent(html_ebdcbab703d74e74bba2525fc031886b);
+            
+        
+
+        polygon_2d645941b40353ed6b6f81d638cfcd90.bindPopup(popup_c876076e07b8e118ba86d5a8d0ce0a12)
+        ;
+
+        
+    
+    
+            polygon_2d645941b40353ed6b6f81d638cfcd90.bindTooltip(
+                `<div>
+                     Hex: 84 potholes | sev=100
+                 </div>`,
+                {
+  "sticky": true,
+}
+            );
+        
+    
+            var polygon_f27dfad48d5b80612874751095bfba8f = L.polygon(
+                [[30.642362349082827, 76.7542766084941], [30.641668578040868, 76.75433850399797], [30.641376781007153, 76.75509369097202], [30.641778747631633, 76.75578699126852], [30.642472519114886, 76.75572511109858], [30.642764323532475, 76.75496991529818]],
+                {"bubblingMouseEvents": true, "color": "red", "dashArray": null, "dashOffset": null, "fill": true, "fillColor": "red", "fillOpacity": 0.35, "fillRule": "evenodd", "lineCap": "round", "lineJoin": "round", "noClip": false, "opacity": 1.0, "smoothFactor": 1.0, "stroke": true, "weight": 2}
+            ).addTo(feature_group_2ab0a7194c2b5d59ef795594d6dbb506);
+        
+    
+        var popup_1ea8a0d2d9da0349f9deb92a3b428061 = L.popup({
+  "maxWidth": 380,
+});
+
+        
+            
+                var html_25f5a388cefd47553b73942540b0a1e2 = $(`<div id="html_25f5a388cefd47553b73942540b0a1e2" style="width: 100.0%; height: 100.0%;"><div style='font-family:monospace;font-size:12px;min-width:250px'><b>🔴 Damage Hex</b>  <small>8a3d16a4ca0ffff</small><hr style='margin:4px 0'><b>Potholes:</b> 100 &nbsp; <b>Cracks:</b> 0<br><b>Damage area avg:</b> 0.151889<br><b>Severity:</b> <b style='color:red'>100.0</b><br><b>Roughness:</b> 0.0004<br><b>Ride comfort:</b> 79.4/100<br><b>Videos (1):</b> ["2026-02-23_19-03-55.mp4"]</div></div>`)[0];
+                popup_1ea8a0d2d9da0349f9deb92a3b428061.setContent(html_25f5a388cefd47553b73942540b0a1e2);
+            
+        
+
+        polygon_f27dfad48d5b80612874751095bfba8f.bindPopup(popup_1ea8a0d2d9da0349f9deb92a3b428061)
+        ;
+
+        
+    
+    
+            polygon_f27dfad48d5b80612874751095bfba8f.bindTooltip(
+                `<div>
+                     Hex: 100 potholes | sev=100
+                 </div>`,
+                {
+  "sticky": true,
+}
+            );
+        
+    
+            var polygon_56f5fc0f46f90b3e7717d7bf5b706d86 = L.polygon(
+                [[30.641376781007153, 76.75509369097202], [30.64068301682601, 76.7551555768416], [30.64039121882824, 76.7559107476742], [30.64079317762769, 76.75660404146291], [30.641486942249852, 76.75654217092683], [30.641778747631633, 76.75578699126852]],
+                {"bubblingMouseEvents": true, "color": "red", "dashArray": null, "dashOffset": null, "fill": true, "fillColor": "red", "fillOpacity": 0.35, "fillRule": "evenodd", "lineCap": "round", "lineJoin": "round", "noClip": false, "opacity": 1.0, "smoothFactor": 1.0, "stroke": true, "weight": 2}
+            ).addTo(feature_group_2ab0a7194c2b5d59ef795594d6dbb506);
+        
+    
+        var popup_72132bbf9954316d78b8e207ffe055f3 = L.popup({
+  "maxWidth": 380,
+});
+
+        
+            
+                var html_85b8c355ae184e4752c76437b3b24345 = $(`<div id="html_85b8c355ae184e4752c76437b3b24345" style="width: 100.0%; height: 100.0%;"><div style='font-family:monospace;font-size:12px;min-width:250px'><b>🔴 Damage Hex</b>  <small>8a3d16a4cae7fff</small><hr style='margin:4px 0'><b>Potholes:</b> 13 &nbsp; <b>Cracks:</b> 0<br><b>Damage area avg:</b> 0.085965<br><b>Severity:</b> <b style='color:red'>96.8</b><br><b>Roughness:</b> 0.0004<br><b>Ride comfort:</b> 79.4/100<br><b>Videos (1):</b> ["2026-02-23_19-04-01.mp4"]</div></div>`)[0];
+                popup_72132bbf9954316d78b8e207ffe055f3.setContent(html_85b8c355ae184e4752c76437b3b24345);
+            
+        
+
+        polygon_56f5fc0f46f90b3e7717d7bf5b706d86.bindPopup(popup_72132bbf9954316d78b8e207ffe055f3)
+        ;
+
+        
+    
+    
+            polygon_56f5fc0f46f90b3e7717d7bf5b706d86.bindTooltip(
+                `<div>
+                     Hex: 13 potholes | sev=97
+                 </div>`,
+                {
+  "sticky": true,
+}
+            );
+        
+    
+            var polygon_36480ce598b88229effc4ec1157ebc2e = L.polygon(
+                [[30.64039121882824, 76.7559107476742], [30.63969746150841, 76.75597262391005], [30.639405662547226, 76.75672777860156], [30.639807613521814, 76.75742106588226], [30.64050137128236, 76.75735920497948], [30.64079317762769, 76.75660404146291]],
+                {"bubblingMouseEvents": true, "color": "red", "dashArray": null, "dashOffset": null, "fill": true, "fillColor": "red", "fillOpacity": 0.35, "fillRule": "evenodd", "lineCap": "round", "lineJoin": "round", "noClip": false, "opacity": 1.0, "smoothFactor": 1.0, "stroke": true, "weight": 2}
+            ).addTo(feature_group_2ab0a7194c2b5d59ef795594d6dbb506);
+        
+    
+        var popup_ba0bc1c595f3ec72e5280a9d5137e947 = L.popup({
+  "maxWidth": 380,
+});
+
+        
+            
+                var html_0a55b5d53b99d6f3bb83f3be447d46ce = $(`<div id="html_0a55b5d53b99d6f3bb83f3be447d46ce" style="width: 100.0%; height: 100.0%;"><div style='font-family:monospace;font-size:12px;min-width:250px'><b>🔴 Damage Hex</b>  <small>8a3d16a4cac7fff</small><hr style='margin:4px 0'><b>Potholes:</b> 38 &nbsp; <b>Cracks:</b> 0<br><b>Damage area avg:</b> 0.155107<br><b>Severity:</b> <b style='color:red'>100.0</b><br><b>Roughness:</b> 0.0004<br><b>Ride comfort:</b> 79.4/100<br><b>Videos (1):</b> ["2026-02-23_19-04-10.mp4"]</div></div>`)[0];
+                popup_ba0bc1c595f3ec72e5280a9d5137e947.setContent(html_0a55b5d53b99d6f3bb83f3be447d46ce);
+            
+        
+
+        polygon_36480ce598b88229effc4ec1157ebc2e.bindPopup(popup_ba0bc1c595f3ec72e5280a9d5137e947)
+        ;
+
+        
+    
+    
+            polygon_36480ce598b88229effc4ec1157ebc2e.bindTooltip(
+                `<div>
+                     Hex: 38 potholes | sev=100
+                 </div>`,
+                {
+  "sticky": true,
+}
+            );
+        
+    
+            var polygon_b701a237f98f9faafc297581ed262dab = L.polygon(
+                [[30.639405662547226, 76.75672777860156], [30.63871191208923, 76.75678964520422], [30.638420112165317, 76.75754478375497], [30.638822055315195, 76.75823806452742], [30.639515806213623, 76.7581762132574], [30.639807613521814, 76.75742106588226]],
+                {"bubblingMouseEvents": true, "color": "red", "dashArray": null, "dashOffset": null, "fill": true, "fillColor": "red", "fillOpacity": 0.35, "fillRule": "evenodd", "lineCap": "round", "lineJoin": "round", "noClip": false, "opacity": 1.0, "smoothFactor": 1.0, "stroke": true, "weight": 2}
+            ).addTo(feature_group_2ab0a7194c2b5d59ef795594d6dbb506);
+        
+    
+        var popup_ef9777ef03876b7bb73c7e4c0ecd11c8 = L.popup({
+  "maxWidth": 380,
+});
+
+        
+            
+                var html_3f184e2e61f7a4d5fb55c632b73f5f79 = $(`<div id="html_3f184e2e61f7a4d5fb55c632b73f5f79" style="width: 100.0%; height: 100.0%;"><div style='font-family:monospace;font-size:12px;min-width:250px'><b>🔴 Damage Hex</b>  <small>8a3d16a4cadffff</small><hr style='margin:4px 0'><b>Potholes:</b> 37 &nbsp; <b>Cracks:</b> 0<br><b>Damage area avg:</b> 0.182324<br><b>Severity:</b> <b style='color:red'>100.0</b><br><b>Roughness:</b> 0.0004<br><b>Ride comfort:</b> 79.4/100<br><b>Videos (1):</b> ["2026-02-23_19-04-19.mp4"]</div></div>`)[0];
+                popup_ef9777ef03876b7bb73c7e4c0ecd11c8.setContent(html_3f184e2e61f7a4d5fb55c632b73f5f79);
+            
+        
+
+        polygon_b701a237f98f9faafc297581ed262dab.bindPopup(popup_ef9777ef03876b7bb73c7e4c0ecd11c8)
+        ;
+
+        
+    
+    
+            polygon_b701a237f98f9faafc297581ed262dab.bindTooltip(
+                `<div>
+                     Hex: 37 potholes | sev=100
+                 </div>`,
+                {
+  "sticky": true,
+}
+            );
+        
+    
+            var polygon_6d954b297135787d79d58af7a05429ef = L.polygon(
+                [[30.638420112165317, 76.75754478375497], [30.637726368569655, 76.75760664072497], [30.637434567683652, 76.7583617631353], [30.637836503008995, 76.75905503739932], [30.63853024704479, 76.75899319576149], [30.638822055315195, 76.75823806452742]],
+                {"bubblingMouseEvents": true, "color": "red", "dashArray": null, "dashOffset": null, "fill": true, "fillColor": "red", "fillOpacity": 0.35, "fillRule": "evenodd", "lineCap": "round", "lineJoin": "round", "noClip": false, "opacity": 1.0, "smoothFactor": 1.0, "stroke": true, "weight": 2}
+            ).addTo(feature_group_2ab0a7194c2b5d59ef795594d6dbb506);
+        
+    
+        var popup_2a5991ec3e64c58d19ced1aeb6ca39ea = L.popup({
+  "maxWidth": 380,
+});
+
+        
+            
+                var html_bebca432eced1e80c362bb9828653d92 = $(`<div id="html_bebca432eced1e80c362bb9828653d92" style="width: 100.0%; height: 100.0%;"><div style='font-family:monospace;font-size:12px;min-width:250px'><b>🔴 Damage Hex</b>  <small>8a3d16a4c377fff</small><hr style='margin:4px 0'><b>Potholes:</b> 8 &nbsp; <b>Cracks:</b> 0<br><b>Damage area avg:</b> 0.186384<br><b>Severity:</b> <b style='color:red'>100.0</b><br><b>Roughness:</b> 0.0004<br><b>Ride comfort:</b> 79.4/100<br><b>Videos (1):</b> ["2026-02-23_19-04-25.mp4"]</div></div>`)[0];
+                popup_2a5991ec3e64c58d19ced1aeb6ca39ea.setContent(html_bebca432eced1e80c362bb9828653d92);
+            
+        
+
+        polygon_6d954b297135787d79d58af7a05429ef.bindPopup(popup_2a5991ec3e64c58d19ced1aeb6ca39ea)
+        ;
+
+        
+    
+    
+            polygon_6d954b297135787d79d58af7a05429ef.bindTooltip(
+                `<div>
+                     Hex: 8 potholes | sev=100
+                 </div>`,
+                {
+  "sticky": true,
+}
+            );
+        
+    
+            var polygon_8af14290e986cb943524ec08e054ca0e = L.polygon(
+                [[30.637544693777038, 76.75981015249263], [30.636850956604377, 76.7598719844988], [30.63655914641154, 76.76062708345172], [30.636961066006606, 76.76132035922086], [30.637654803618563, 76.76125854254656], [30.63794662119625, 76.76050343477121]],
+                {"bubblingMouseEvents": true, "color": "red", "dashArray": null, "dashOffset": null, "fill": true, "fillColor": "red", "fillOpacity": 0.35, "fillRule": "evenodd", "lineCap": "round", "lineJoin": "round", "noClip": false, "opacity": 1.0, "smoothFactor": 1.0, "stroke": true, "weight": 2}
+            ).addTo(feature_group_2ab0a7194c2b5d59ef795594d6dbb506);
+        
+    
+        var popup_5b7344915590e95384d95c8bfcc32882 = L.popup({
+  "maxWidth": 380,
+});
+
+        
+            
+                var html_f18f4fb90c07c18c408f32b2a04ba5e0 = $(`<div id="html_f18f4fb90c07c18c408f32b2a04ba5e0" style="width: 100.0%; height: 100.0%;"><div style='font-family:monospace;font-size:12px;min-width:250px'><b>🔴 Damage Hex</b>  <small>8a3d16a4c35ffff</small><hr style='margin:4px 0'><b>Potholes:</b> 32 &nbsp; <b>Cracks:</b> 0<br><b>Damage area avg:</b> 0.104525<br><b>Severity:</b> <b style='color:red'>100.0</b><br><b>Roughness:</b> 0.0004<br><b>Ride comfort:</b> 79.4/100<br><b>Videos (1):</b> ["2026-02-23_19-04-34.mp4"]</div></div>`)[0];
+                popup_5b7344915590e95384d95c8bfcc32882.setContent(html_f18f4fb90c07c18c408f32b2a04ba5e0);
+            
+        
+
+        polygon_8af14290e986cb943524ec08e054ca0e.bindPopup(popup_5b7344915590e95384d95c8bfcc32882)
+        ;
+
+        
+    
+    
+            polygon_8af14290e986cb943524ec08e054ca0e.bindTooltip(
+                `<div>
+                     Hex: 32 potholes | sev=100
+                 </div>`,
+                {
+  "sticky": true,
+}
+            );
+        
+    
+            feature_group_2ab0a7194c2b5d59ef795594d6dbb506.addTo(map_774f6c81306a766f024320b580a95702);
+        
+    
+            var feature_group_223296c2af2c7c022cfa6aceaa1af2ec = L.featureGroup(
+                {
+}
+            );
+        
+    
+            var polygon_04dafb2ed377ed789daa6013d0b1ddec = L.polygon(
+                [[30.631612321167573, 76.7271141953197], [30.631513220344374, 76.72712307751958], [30.631471561778874, 76.72723096821977], [30.631529003886033, 76.72732997690044], [30.631628104718462, 76.72732109501338], [30.63166976343452, 76.72721320413285]],
+                {"bubblingMouseEvents": true, "color": "orange", "dashArray": null, "dashOffset": null, "fill": true, "fillColor": "orange", "fillOpacity": 0.35, "fillRule": "evenodd", "lineCap": "round", "lineJoin": "round", "noClip": false, "opacity": 1.0, "smoothFactor": 1.0, "stroke": true, "weight": 2}
+            ).addTo(feature_group_223296c2af2c7c022cfa6aceaa1af2ec);
+        
+    
+        var popup_31ec00d2210ccb3785344e33f3ffa717 = L.popup({
+  "maxWidth": 380,
+});
+
+        
+            
+                var html_98181e73f268b245c298717c9bc66fc8 = $(`<div id="html_98181e73f268b245c298717c9bc66fc8" style="width: 100.0%; height: 100.0%;"><div style='font-family:monospace;font-size:12px;min-width:250px'><b>🚗 Congestion Hex</b>  <small>8c3d16a41b895ff</small><hr style='margin:4px 0'><b>Velocity:</b> 20.1 km/h<br><b>Level:</b> <b style='color:orange'>medium</b><br><b>Vehicles/frame avg:</b> 0.00<br><b>Light:</b> 0.0%  <b>Med:</b> 0.0%  <b>Heavy:</b> 0.0%<br><b>Detail:</b> {}<br><b>Videos (1):</b> ["2026-02-23_19-01-18.mp4"]</div></div>`)[0];
+                popup_31ec00d2210ccb3785344e33f3ffa717.setContent(html_98181e73f268b245c298717c9bc66fc8);
+            
+        
+
+        polygon_04dafb2ed377ed789daa6013d0b1ddec.bindPopup(popup_31ec00d2210ccb3785344e33f3ffa717)
+        ;
+
+        
+    
+    
+            polygon_04dafb2ed377ed789daa6013d0b1ddec.bindTooltip(
+                `<div>
+                     Congestion: medium
+                 </div>`,
+                {
+  "sticky": true,
+}
+            );
+        
+    
+            var polygon_947c6999a6f152441ccd28e6f198c582 = L.polygon(
+                [[30.631190043361865, 76.72746451244203], [30.63109094295851, 76.72747339405169], [30.631049284333553, 76.72758128376422], [30.63110672596133, 76.72768029204745], [30.63120582637389, 76.7276714107506], [30.631247485149437, 76.72756352085773]],
+                {"bubblingMouseEvents": true, "color": "orange", "dashArray": null, "dashOffset": null, "fill": true, "fillColor": "orange", "fillOpacity": 0.35, "fillRule": "evenodd", "lineCap": "round", "lineJoin": "round", "noClip": false, "opacity": 1.0, "smoothFactor": 1.0, "stroke": true, "weight": 2}
+            ).addTo(feature_group_223296c2af2c7c022cfa6aceaa1af2ec);
+        
+    
+        var popup_e287b6d801b6f4563876a1e064c775b0 = L.popup({
+  "maxWidth": 380,
+});
+
+        
+            
+                var html_c7d745e7c9ee1ff2074d739ca2d79adc = $(`<div id="html_c7d745e7c9ee1ff2074d739ca2d79adc" style="width: 100.0%; height: 100.0%;"><div style='font-family:monospace;font-size:12px;min-width:250px'><b>🚗 Congestion Hex</b>  <small>8c3d16a41aa59ff</small><hr style='margin:4px 0'><b>Velocity:</b> 20.1 km/h<br><b>Level:</b> <b style='color:orange'>medium</b><br><b>Vehicles/frame avg:</b> 0.00<br><b>Light:</b> 0.0%  <b>Med:</b> 0.0%  <b>Heavy:</b> 0.0%<br><b>Detail:</b> {}<br><b>Videos (1):</b> ["2026-02-23_19-01-24.mp4"]</div></div>`)[0];
+                popup_e287b6d801b6f4563876a1e064c775b0.setContent(html_c7d745e7c9ee1ff2074d739ca2d79adc);
+            
+        
+
+        polygon_947c6999a6f152441ccd28e6f198c582.bindPopup(popup_e287b6d801b6f4563876a1e064c775b0)
+        ;
+
+        
+    
+    
+            polygon_947c6999a6f152441ccd28e6f198c582.bindTooltip(
+                `<div>
+                     Congestion: medium
+                 </div>`,
+                {
+  "sticky": true,
+}
+            );
+        
+    
+            var polygon_812e87bee433988b97160894f5cd478d = L.polygon(
+                [[30.631960692113577, 76.733644851389], [30.63186159114505, 76.7336537236946], [30.631819927277952, 76.73376160944898], [30.631877364228785, 76.73386062307804], [30.631976465206467, 76.73385175108528], [30.63201812922416, 76.73374386515061]],
+                {"bubblingMouseEvents": true, "color": "orange", "dashArray": null, "dashOffset": null, "fill": true, "fillColor": "orange", "fillOpacity": 0.35, "fillRule": "evenodd", "lineCap": "round", "lineJoin": "round", "noClip": false, "opacity": 1.0, "smoothFactor": 1.0, "stroke": true, "weight": 2}
+            ).addTo(feature_group_223296c2af2c7c022cfa6aceaa1af2ec);
+        
+    
+        var popup_a3950ace775adc604cb50dd3ee2e68c8 = L.popup({
+  "maxWidth": 380,
+});
+
+        
+            
+                var html_1e0a2310d9071f6b42430a9083f4e447 = $(`<div id="html_1e0a2310d9071f6b42430a9083f4e447" style="width: 100.0%; height: 100.0%;"><div style='font-family:monospace;font-size:12px;min-width:250px'><b>🚗 Congestion Hex</b>  <small>8c3d16a4cdb63ff</small><hr style='margin:4px 0'><b>Velocity:</b> 20.1 km/h<br><b>Level:</b> <b style='color:orange'>medium</b><br><b>Vehicles/frame avg:</b> 0.00<br><b>Light:</b> 0.0%  <b>Med:</b> 0.0%  <b>Heavy:</b> 0.0%<br><b>Detail:</b> {}<br><b>Videos (1):</b> ["2026-02-23_19-01-58.mp4"]</div></div>`)[0];
+                popup_a3950ace775adc604cb50dd3ee2e68c8.setContent(html_1e0a2310d9071f6b42430a9083f4e447);
+            
+        
+
+        polygon_812e87bee433988b97160894f5cd478d.bindPopup(popup_a3950ace775adc604cb50dd3ee2e68c8)
+        ;
+
+        
+    
+    
+            polygon_812e87bee433988b97160894f5cd478d.bindTooltip(
+                `<div>
+                     Congestion: medium
+                 </div>`,
+                {
+  "sticky": true,
+}
+            );
+        
+    
+            var polygon_4b001e19ec3ea2762f04848ad3d52637 = L.polygon(
+                [[30.63302609186073, 76.73584092787792], [30.632926989923938, 76.735849796984], [30.632885323790312, 76.73595768262815], [30.632942759442862, 76.73605669934648], [30.633041861388815, 76.73604783055322], [30.633083527673033, 76.7359399447288]],
+                {"bubblingMouseEvents": true, "color": "orange", "dashArray": null, "dashOffset": null, "fill": true, "fillColor": "orange", "fillOpacity": 0.35, "fillRule": "evenodd", "lineCap": "round", "lineJoin": "round", "noClip": false, "opacity": 1.0, "smoothFactor": 1.0, "stroke": true, "weight": 2}
+            ).addTo(feature_group_223296c2af2c7c022cfa6aceaa1af2ec);
+        
+    
+        var popup_c44eeea4424ee393d0f692ef981f40d1 = L.popup({
+  "maxWidth": 380,
+});
+
+        
+            
+                var html_dfdfc9800e8dc16ec39e3092ba9108ba = $(`<div id="html_dfdfc9800e8dc16ec39e3092ba9108ba" style="width: 100.0%; height: 100.0%;"><div style='font-family:monospace;font-size:12px;min-width:250px'><b>🚗 Congestion Hex</b>  <small>8c3d16a4cdaa9ff</small><hr style='margin:4px 0'><b>Velocity:</b> 20.1 km/h<br><b>Level:</b> <b style='color:orange'>medium</b><br><b>Vehicles/frame avg:</b> 0.00<br><b>Light:</b> 0.0%  <b>Med:</b> 0.0%  <b>Heavy:</b> 0.0%<br><b>Detail:</b> {}<br><b>Videos (1):</b> ["2026-02-23_19-02-10.mp4"]</div></div>`)[0];
+                popup_c44eeea4424ee393d0f692ef981f40d1.setContent(html_dfdfc9800e8dc16ec39e3092ba9108ba);
+            
+        
+
+        polygon_4b001e19ec3ea2762f04848ad3d52637.bindPopup(popup_c44eeea4424ee393d0f692ef981f40d1)
+        ;
+
+        
+    
+    
+            polygon_4b001e19ec3ea2762f04848ad3d52637.bindTooltip(
+                `<div>
+                     Congestion: medium
+                 </div>`,
+                {
+  "sticky": true,
+}
+            );
+        
+    
+            var polygon_972f75896e66010c3f3a52dff26d6f74 = L.polygon(
+                [[30.63390339046152, 76.73753310188293], [30.63380428772412, 76.73754196853119], [30.633762619815236, 76.73764985418255], [30.63382005449316, 76.73774887336593], [30.633919157239706, 76.73774000703052], [30.63396082529919, 76.7376321211989]],
+                {"bubblingMouseEvents": true, "color": "orange", "dashArray": null, "dashOffset": null, "fill": true, "fillColor": "orange", "fillOpacity": 0.35, "fillRule": "evenodd", "lineCap": "round", "lineJoin": "round", "noClip": false, "opacity": 1.0, "smoothFactor": 1.0, "stroke": true, "weight": 2}
+            ).addTo(feature_group_223296c2af2c7c022cfa6aceaa1af2ec);
+        
+    
+        var popup_29078de3be47bc0c8305646d842107da = L.popup({
+  "maxWidth": 380,
+});
+
+        
+            
+                var html_351181b40fb7d714088d5592616a08c3 = $(`<div id="html_351181b40fb7d714088d5592616a08c3" style="width: 100.0%; height: 100.0%;"><div style='font-family:monospace;font-size:12px;min-width:250px'><b>🚗 Congestion Hex</b>  <small>8c3d16a4cc351ff</small><hr style='margin:4px 0'><b>Velocity:</b> 20.1 km/h<br><b>Level:</b> <b style='color:orange'>medium</b><br><b>Vehicles/frame avg:</b> 0.00<br><b>Light:</b> 0.0%  <b>Med:</b> 0.0%  <b>Heavy:</b> 0.0%<br><b>Detail:</b> {}<br><b>Videos (1):</b> ["2026-02-23_19-02-19.mp4"]</div></div>`)[0];
+                popup_29078de3be47bc0c8305646d842107da.setContent(html_351181b40fb7d714088d5592616a08c3);
+            
+        
+
+        polygon_972f75896e66010c3f3a52dff26d6f74.bindPopup(popup_29078de3be47bc0c8305646d842107da)
+        ;
+
+        
+    
+    
+            polygon_972f75896e66010c3f3a52dff26d6f74.bindTooltip(
+                `<div>
+                     Congestion: medium
+                 </div>`,
+                {
+  "sticky": true,
+}
+            );
+        
+    
+            var polygon_0ae7d87b85e1f60c8966f585a2a6b005 = L.polygon(
+                [[30.63561064972449, 76.74029683804861], [30.635511545413628, 76.74030570071939], [30.63546987446524, 76.74041358683174], [30.6355273076771, 76.74051261045358], [30.63562641199709, 76.74050374809569], [30.635668083096093, 76.74039586180308]],
+                {"bubblingMouseEvents": true, "color": "orange", "dashArray": null, "dashOffset": null, "fill": true, "fillColor": "orange", "fillOpacity": 0.35, "fillRule": "evenodd", "lineCap": "round", "lineJoin": "round", "noClip": false, "opacity": 1.0, "smoothFactor": 1.0, "stroke": true, "weight": 2}
+            ).addTo(feature_group_223296c2af2c7c022cfa6aceaa1af2ec);
+        
+    
+        var popup_4c51b05ed15d0985570087cf937bf232 = L.popup({
+  "maxWidth": 380,
+});
+
+        
+            
+                var html_7eda92496a804593cb83e520a16e3dea = $(`<div id="html_7eda92496a804593cb83e520a16e3dea" style="width: 100.0%; height: 100.0%;"><div style='font-family:monospace;font-size:12px;min-width:250px'><b>🚗 Congestion Hex</b>  <small>8c3d16a4cd587ff</small><hr style='margin:4px 0'><b>Velocity:</b> 20.1 km/h<br><b>Level:</b> <b style='color:orange'>medium</b><br><b>Vehicles/frame avg:</b> 0.00<br><b>Light:</b> 0.0%  <b>Med:</b> 0.0%  <b>Heavy:</b> 0.0%<br><b>Detail:</b> {}<br><b>Videos (1):</b> ["2026-02-23_19-02-35.mp4"]</div></div>`)[0];
+                popup_4c51b05ed15d0985570087cf937bf232.setContent(html_7eda92496a804593cb83e520a16e3dea);
+            
+        
+
+        polygon_0ae7d87b85e1f60c8966f585a2a6b005.bindPopup(popup_4c51b05ed15d0985570087cf937bf232)
+        ;
+
+        
+    
+    
+            polygon_0ae7d87b85e1f60c8966f585a2a6b005.bindTooltip(
+                `<div>
+                     Congestion: medium
+                 </div>`,
+                {
+  "sticky": true,
+}
+            );
+        
+    
+            var polygon_529fece9f4cdfb42936187fe32fad6ca = L.polygon(
+                [[30.63669171922661, 76.74270002812978], [30.636592613939087, 76.7427088872875], [30.636550940553565, 76.74281677313941], [30.63660837230493, 76.74291580001383], [30.636707477601565, 76.74290694116901], [30.636749151137728, 76.74279905513687]],
+                {"bubblingMouseEvents": true, "color": "orange", "dashArray": null, "dashOffset": null, "fill": true, "fillColor": "orange", "fillOpacity": 0.35, "fillRule": "evenodd", "lineCap": "round", "lineJoin": "round", "noClip": false, "opacity": 1.0, "smoothFactor": 1.0, "stroke": true, "weight": 2}
+            ).addTo(feature_group_223296c2af2c7c022cfa6aceaa1af2ec);
+        
+    
+        var popup_1b01dee7450a3b26e0356eed62c12130 = L.popup({
+  "maxWidth": 380,
+});
+
+        
+            
+                var html_f74ffe4cc45bb310631884d2f65be9bf = $(`<div id="html_f74ffe4cc45bb310631884d2f65be9bf" style="width: 100.0%; height: 100.0%;"><div style='font-family:monospace;font-size:12px;min-width:250px'><b>🚗 Congestion Hex</b>  <small>8c3d16a4c8931ff</small><hr style='margin:4px 0'><b>Velocity:</b> 20.1 km/h<br><b>Level:</b> <b style='color:orange'>medium</b><br><b>Vehicles/frame avg:</b> 0.00<br><b>Light:</b> 0.0%  <b>Med:</b> 0.0%  <b>Heavy:</b> 0.0%<br><b>Detail:</b> {}<br><b>Videos (1):</b> ["2026-02-23_19-02-47.mp4"]</div></div>`)[0];
+                popup_1b01dee7450a3b26e0356eed62c12130.setContent(html_f74ffe4cc45bb310631884d2f65be9bf);
+            
+        
+
+        polygon_529fece9f4cdfb42936187fe32fad6ca.bindPopup(popup_1b01dee7450a3b26e0356eed62c12130)
+        ;
+
+        
+    
+    
+            polygon_529fece9f4cdfb42936187fe32fad6ca.bindTooltip(
+                `<div>
+                     Congestion: medium
+                 </div>`,
+                {
+  "sticky": true,
+}
+            );
+        
+    
+            var polygon_ad814a1d2eeb5d06218e2b3bf3221912 = L.polygon(
+                [[30.637866266991274, 76.74436579457972], [30.63776716061462, 76.7443746513595], [30.63772548532276, 76.7444825377273], [30.637782916256914, 76.74458156749554], [30.637882022642646, 76.74457271102867], [30.637923698085153, 76.74446482448066]],
+                {"bubblingMouseEvents": true, "color": "orange", "dashArray": null, "dashOffset": null, "fill": true, "fillColor": "orange", "fillOpacity": 0.35, "fillRule": "evenodd", "lineCap": "round", "lineJoin": "round", "noClip": false, "opacity": 1.0, "smoothFactor": 1.0, "stroke": true, "weight": 2}
+            ).addTo(feature_group_223296c2af2c7c022cfa6aceaa1af2ec);
+        
+    
+        var popup_87265fbe6b2ea64bc01d684b0635f810 = L.popup({
+  "maxWidth": 380,
+});
+
+        
+            
+                var html_d18b82df938883e34b0988f9ce8057ed = $(`<div id="html_d18b82df938883e34b0988f9ce8057ed" style="width: 100.0%; height: 100.0%;"><div style='font-family:monospace;font-size:12px;min-width:250px'><b>🚗 Congestion Hex</b>  <small>8c3d16a4c88abff</small><hr style='margin:4px 0'><b>Velocity:</b> 20.1 km/h<br><b>Level:</b> <b style='color:orange'>medium</b><br><b>Vehicles/frame avg:</b> 0.00<br><b>Light:</b> 0.0%  <b>Med:</b> 0.0%  <b>Heavy:</b> 0.0%<br><b>Detail:</b> {}<br><b>Videos (1):</b> ["2026-02-23_19-02-57.mp4"]</div></div>`)[0];
+                popup_87265fbe6b2ea64bc01d684b0635f810.setContent(html_d18b82df938883e34b0988f9ce8057ed);
+            
+        
+
+        polygon_ad814a1d2eeb5d06218e2b3bf3221912.bindPopup(popup_87265fbe6b2ea64bc01d684b0635f810)
+        ;
+
+        
+    
+    
+            polygon_ad814a1d2eeb5d06218e2b3bf3221912.bindTooltip(
+                `<div>
+                     Congestion: medium
+                 </div>`,
+                {
+  "sticky": true,
+}
+            );
+        
+    
+            var polygon_403c85ce548f0a2ffdf1633c13026bcb = L.polygon(
+                [[30.639119564359852, 76.7470662144187], [30.63902045684885, 76.7470750672558], [30.63897877879868, 76.74718295339343], [30.639036208108834, 76.74728198687413], [30.639135315628888, 76.74727313434991], [30.63917699382973, 76.7471652480321]],
+                {"bubblingMouseEvents": true, "color": "orange", "dashArray": null, "dashOffset": null, "fill": true, "fillColor": "orange", "fillOpacity": 0.35, "fillRule": "evenodd", "lineCap": "round", "lineJoin": "round", "noClip": false, "opacity": 1.0, "smoothFactor": 1.0, "stroke": true, "weight": 2}
+            ).addTo(feature_group_223296c2af2c7c022cfa6aceaa1af2ec);
+        
+    
+        var popup_385d96072fb35f51aa233bcdf79a23bf = L.popup({
+  "maxWidth": 380,
+});
+
+        
+            
+                var html_512ec8956d41461ab9fb4780c5883088 = $(`<div id="html_512ec8956d41461ab9fb4780c5883088" style="width: 100.0%; height: 100.0%;"><div style='font-family:monospace;font-size:12px;min-width:250px'><b>🚗 Congestion Hex</b>  <small>8c3d16a4c8c33ff</small><hr style='margin:4px 0'><b>Velocity:</b> 20.1 km/h<br><b>Level:</b> <b style='color:orange'>medium</b><br><b>Vehicles/frame avg:</b> 0.00<br><b>Light:</b> 0.0%  <b>Med:</b> 0.0%  <b>Heavy:</b> 0.0%<br><b>Detail:</b> {}<br><b>Videos (1):</b> ["2026-02-23_19-03-11.mp4"]</div></div>`)[0];
+                popup_385d96072fb35f51aa233bcdf79a23bf.setContent(html_512ec8956d41461ab9fb4780c5883088);
+            
+        
+
+        polygon_403c85ce548f0a2ffdf1633c13026bcb.bindPopup(popup_385d96072fb35f51aa233bcdf79a23bf)
+        ;
+
+        
+    
+    
+            polygon_403c85ce548f0a2ffdf1633c13026bcb.bindTooltip(
+                `<div>
+                     Congestion: medium
+                 </div>`,
+                {
+  "sticky": true,
+}
+            );
+        
+    
+            var polygon_5450e3968fe124217b1c92067237dfb4 = L.polygon(
+                [[30.640169034874535, 76.74905576580656], [30.640069926405754, 76.74906461575577], [30.640028246258968, 76.74917250193012], [30.6400856744303, 76.74927153833548], [30.640184782908133, 76.7492626886992], [30.640226463205583, 76.74915480234466]],
+                {"bubblingMouseEvents": true, "color": "orange", "dashArray": null, "dashOffset": null, "fill": true, "fillColor": "orange", "fillOpacity": 0.35, "fillRule": "evenodd", "lineCap": "round", "lineJoin": "round", "noClip": false, "opacity": 1.0, "smoothFactor": 1.0, "stroke": true, "weight": 2}
+            ).addTo(feature_group_223296c2af2c7c022cfa6aceaa1af2ec);
+        
+    
+        var popup_d6b168d2802819894cca9312522d6d46 = L.popup({
+  "maxWidth": 380,
+});
+
+        
+            
+                var html_d3a5dbab62382fa396ef0220d180878b = $(`<div id="html_d3a5dbab62382fa396ef0220d180878b" style="width: 100.0%; height: 100.0%;"><div style='font-family:monospace;font-size:12px;min-width:250px'><b>🚗 Congestion Hex</b>  <small>8c3d16a4cbb37ff</small><hr style='margin:4px 0'><b>Velocity:</b> 20.1 km/h<br><b>Level:</b> <b style='color:orange'>medium</b><br><b>Vehicles/frame avg:</b> 0.00<br><b>Light:</b> 0.0%  <b>Med:</b> 0.0%  <b>Heavy:</b> 0.0%<br><b>Detail:</b> {}<br><b>Videos (1):</b> ["2026-02-23_19-03-22.mp4"]</div></div>`)[0];
+                popup_d6b168d2802819894cca9312522d6d46.setContent(html_d3a5dbab62382fa396ef0220d180878b);
+            
+        
+
+        polygon_5450e3968fe124217b1c92067237dfb4.bindPopup(popup_d6b168d2802819894cca9312522d6d46)
+        ;
+
+        
+    
+    
+            polygon_5450e3968fe124217b1c92067237dfb4.bindTooltip(
+                `<div>
+                     Congestion: medium
+                 </div>`,
+                {
+  "sticky": true,
+}
+            );
+        
+    
+            var polygon_bb6054c68c45e4f3610216c0edd58f11 = L.polygon(
+                [[30.641186991061623, 76.750631521135], [30.641087881653334, 76.75064036882193], [30.64104619975063, 76.7507482553312], [30.641103627105576, 76.75084729433374], [30.641202736522914, 76.75083844695972], [30.641244418576274, 76.75073056027027]],
+                {"bubblingMouseEvents": true, "color": "orange", "dashArray": null, "dashOffset": null, "fill": true, "fillColor": "orange", "fillOpacity": 0.35, "fillRule": "evenodd", "lineCap": "round", "lineJoin": "round", "noClip": false, "opacity": 1.0, "smoothFactor": 1.0, "stroke": true, "weight": 2}
+            ).addTo(feature_group_223296c2af2c7c022cfa6aceaa1af2ec);
+        
+    
+        var popup_0d1056df97a783ba27f12f117fac3013 = L.popup({
+  "maxWidth": 380,
+});
+
+        
+            
+                var html_04bf1fe3b8231cbb5d6b884d1d6adab4 = $(`<div id="html_04bf1fe3b8231cbb5d6b884d1d6adab4" style="width: 100.0%; height: 100.0%;"><div style='font-family:monospace;font-size:12px;min-width:250px'><b>🚗 Congestion Hex</b>  <small>8c3d16a4cbaa7ff</small><hr style='margin:4px 0'><b>Velocity:</b> 20.1 km/h<br><b>Level:</b> <b style='color:orange'>medium</b><br><b>Vehicles/frame avg:</b> 0.00<br><b>Light:</b> 0.0%  <b>Med:</b> 0.0%  <b>Heavy:</b> 0.0%<br><b>Detail:</b> {}<br><b>Videos (1):</b> ["2026-02-23_19-03-31.mp4"]</div></div>`)[0];
+                popup_0d1056df97a783ba27f12f117fac3013.setContent(html_04bf1fe3b8231cbb5d6b884d1d6adab4);
+            
+        
+
+        polygon_bb6054c68c45e4f3610216c0edd58f11.bindPopup(popup_0d1056df97a783ba27f12f117fac3013)
+        ;
+
+        
+    
+    
+            polygon_bb6054c68c45e4f3610216c0edd58f11.bindTooltip(
+                `<div>
+                     Congestion: medium
+                 </div>`,
+                {
+  "sticky": true,
+}
+            );
+        
+    
+            var polygon_45038fa98c8edc086a79c0121b54786e = L.polygon(
+                [[30.642392957460036, 76.7527113751854], [30.64229384694527, 76.75272021986775], [30.642252162795153, 76.75282810659338], [30.64230958900912, 76.75292714881682], [30.642408699532908, 76.75291830444739], [30.64245038383371, 76.75281041754161]],
+                {"bubblingMouseEvents": true, "color": "orange", "dashArray": null, "dashOffset": null, "fill": true, "fillColor": "orange", "fillOpacity": 0.35, "fillRule": "evenodd", "lineCap": "round", "lineJoin": "round", "noClip": false, "opacity": 1.0, "smoothFactor": 1.0, "stroke": true, "weight": 2}
+            ).addTo(feature_group_223296c2af2c7c022cfa6aceaa1af2ec);
+        
+    
+        var popup_4ac9027f30d5c3d0596ae9874deb362c = L.popup({
+  "maxWidth": 380,
+});
+
+        
+            
+                var html_785710e03f86af7dc79dd31a965a32da = $(`<div id="html_785710e03f86af7dc79dd31a965a32da" style="width: 100.0%; height: 100.0%;"><div style='font-family:monospace;font-size:12px;min-width:250px'><b>🚗 Congestion Hex</b>  <small>8c3d16a4ca227ff</small><hr style='margin:4px 0'><b>Velocity:</b> 20.1 km/h<br><b>Level:</b> <b style='color:orange'>medium</b><br><b>Vehicles/frame avg:</b> 0.00<br><b>Light:</b> 0.0%  <b>Med:</b> 0.0%  <b>Heavy:</b> 0.0%<br><b>Detail:</b> {}<br><b>Videos (1):</b> ["2026-02-23_19-03-43.mp4"]</div></div>`)[0];
+                popup_4ac9027f30d5c3d0596ae9874deb362c.setContent(html_785710e03f86af7dc79dd31a965a32da);
+            
+        
+
+        polygon_45038fa98c8edc086a79c0121b54786e.bindPopup(popup_4ac9027f30d5c3d0596ae9874deb362c)
+        ;
+
+        
+    
+    
+            polygon_45038fa98c8edc086a79c0121b54786e.bindTooltip(
+                `<div>
+                     Congestion: medium
+                 </div>`,
+                {
+  "sticky": true,
+}
+            );
+        
+    
+            var polygon_e5003c672a95d4a9af3ddcaeda2ae39f = L.polygon(
+                [[30.64220581355886, 76.75418640771665], [30.642106703269985, 76.75419525012812], [30.64206501805819, 76.75430313529924], [30.642122442984594, 76.75440217823903], [30.642221553282468, 76.75439333614051], [30.642263238644937, 76.75428545078924]],
+                {"bubblingMouseEvents": true, "color": "orange", "dashArray": null, "dashOffset": null, "fill": true, "fillColor": "orange", "fillOpacity": 0.35, "fillRule": "evenodd", "lineCap": "round", "lineJoin": "round", "noClip": false, "opacity": 1.0, "smoothFactor": 1.0, "stroke": true, "weight": 2}
+            ).addTo(feature_group_223296c2af2c7c022cfa6aceaa1af2ec);
+        
+    
+        var popup_352b6372c64e5a2e7c277be4e5717584 = L.popup({
+  "maxWidth": 380,
+});
+
+        
+            
+                var html_70575f39151508921dd84e5cc9cd3a3e = $(`<div id="html_70575f39151508921dd84e5cc9cd3a3e" style="width: 100.0%; height: 100.0%;"><div style='font-family:monospace;font-size:12px;min-width:250px'><b>🚗 Congestion Hex</b>  <small>8c3d16a4ca013ff</small><hr style='margin:4px 0'><b>Velocity:</b> 20.1 km/h<br><b>Level:</b> <b style='color:orange'>medium</b><br><b>Vehicles/frame avg:</b> 0.00<br><b>Light:</b> 0.0%  <b>Med:</b> 0.0%  <b>Heavy:</b> 0.0%<br><b>Detail:</b> {}<br><b>Videos (1):</b> ["2026-02-23_19-03-55.mp4"]</div></div>`)[0];
+                popup_352b6372c64e5a2e7c277be4e5717584.setContent(html_70575f39151508921dd84e5cc9cd3a3e);
+            
+        
+
+        polygon_e5003c672a95d4a9af3ddcaeda2ae39f.bindPopup(popup_352b6372c64e5a2e7c277be4e5717584)
+        ;
+
+        
+    
+    
+            polygon_e5003c672a95d4a9af3ddcaeda2ae39f.bindTooltip(
+                `<div>
+                     Congestion: medium
+                 </div>`,
+                {
+  "sticky": true,
+}
+            );
+        
+    
+            var polygon_95bd66dbbadb53e37bb9142d6b0e33ef = L.polygon(
+                [[30.641220247581174, 76.75500348974784], [30.641121138272414, 76.75501233078296], [30.64107945292285, 76.75512021364815], [30.641136876731352, 76.75521925565833], [30.64123598604911, 76.75521041493613], [30.64127767154938, 76.75510253189083]],
+                {"bubblingMouseEvents": true, "color": "orange", "dashArray": null, "dashOffset": null, "fill": true, "fillColor": "orange", "fillOpacity": 0.35, "fillRule": "evenodd", "lineCap": "round", "lineJoin": "round", "noClip": false, "opacity": 1.0, "smoothFactor": 1.0, "stroke": true, "weight": 2}
+            ).addTo(feature_group_223296c2af2c7c022cfa6aceaa1af2ec);
+        
+    
+        var popup_84c91129ea41124d86076d16d750e98d = L.popup({
+  "maxWidth": 380,
+});
+
+        
+            
+                var html_6f154190ad1f322b018a84c8260f918e = $(`<div id="html_6f154190ad1f322b018a84c8260f918e" style="width: 100.0%; height: 100.0%;"><div style='font-family:monospace;font-size:12px;min-width:250px'><b>🚗 Congestion Hex</b>  <small>8c3d16a4ca193ff</small><hr style='margin:4px 0'><b>Velocity:</b> 20.1 km/h<br><b>Level:</b> <b style='color:orange'>medium</b><br><b>Vehicles/frame avg:</b> 0.00<br><b>Light:</b> 0.0%  <b>Med:</b> 0.0%  <b>Heavy:</b> 0.0%<br><b>Detail:</b> {}<br><b>Videos (1):</b> ["2026-02-23_19-04-01.mp4"]</div></div>`)[0];
+                popup_84c91129ea41124d86076d16d750e98d.setContent(html_6f154190ad1f322b018a84c8260f918e);
+            
+        
+
+        polygon_95bd66dbbadb53e37bb9142d6b0e33ef.bindPopup(popup_84c91129ea41124d86076d16d750e98d)
+        ;
+
+        
+    
+    
+            polygon_95bd66dbbadb53e37bb9142d6b0e33ef.bindTooltip(
+                `<div>
+                     Congestion: medium
+                 </div>`,
+                {
+  "sticky": true,
+}
+            );
+        
+    
+            var polygon_ae76580c25b98b1400ad9ba7069e1257 = L.polygon(
+                [[30.640266161593352, 76.75623438992318], [30.640167053246767, 76.75624322895621], [30.64012536741881, 76.75635110921688], [30.64018278978672, 76.75645015062464], [30.6402818981423, 76.75644131190455], [30.64032358412096, 76.75633343146376]],
+                {"bubblingMouseEvents": true, "color": "orange", "dashArray": null, "dashOffset": null, "fill": true, "fillColor": "orange", "fillOpacity": 0.35, "fillRule": "evenodd", "lineCap": "round", "lineJoin": "round", "noClip": false, "opacity": 1.0, "smoothFactor": 1.0, "stroke": true, "weight": 2}
+            ).addTo(feature_group_223296c2af2c7c022cfa6aceaa1af2ec);
+        
+    
+        var popup_b6fe548ed7ea34d37b9dd9cef5995a46 = L.popup({
+  "maxWidth": 380,
+});
+
+        
+            
+                var html_760b2be33029d7e1c25e0961ab6cff64 = $(`<div id="html_760b2be33029d7e1c25e0961ab6cff64" style="width: 100.0%; height: 100.0%;"><div style='font-family:monospace;font-size:12px;min-width:250px'><b>🚗 Congestion Hex</b>  <small>8c3d16a4cac47ff</small><hr style='margin:4px 0'><b>Velocity:</b> 20.1 km/h<br><b>Level:</b> <b style='color:orange'>medium</b><br><b>Vehicles/frame avg:</b> 0.00<br><b>Light:</b> 0.0%  <b>Med:</b> 0.0%  <b>Heavy:</b> 0.0%<br><b>Detail:</b> {}<br><b>Videos (1):</b> ["2026-02-23_19-04-10.mp4"]</div></div>`)[0];
+                popup_b6fe548ed7ea34d37b9dd9cef5995a46.setContent(html_760b2be33029d7e1c25e0961ab6cff64);
+            
+        
+
+        polygon_ae76580c25b98b1400ad9ba7069e1257.bindPopup(popup_b6fe548ed7ea34d37b9dd9cef5995a46)
+        ;
+
+        
+    
+    
+            polygon_ae76580c25b98b1400ad9ba7069e1257.bindTooltip(
+                `<div>
+                     Congestion: medium
+                 </div>`,
+                {
+  "sticky": true,
+}
+            );
+        
+    
+            var polygon_2daf18200f720c428c589b30ca67f63d = L.polygon(
+                [[30.639014753291168, 76.7574917624516], [30.638915646195965, 76.75750059940238], [30.638873960020806, 76.75760847654907], [30.638931380790165, 76.75770751692505], [30.639030487894356, 76.75769868028719], [30.639072174220225, 76.75759080296041]],
+                {"bubblingMouseEvents": true, "color": "orange", "dashArray": null, "dashOffset": null, "fill": true, "fillColor": "orange", "fillOpacity": 0.35, "fillRule": "evenodd", "lineCap": "round", "lineJoin": "round", "noClip": false, "opacity": 1.0, "smoothFactor": 1.0, "stroke": true, "weight": 2}
+            ).addTo(feature_group_223296c2af2c7c022cfa6aceaa1af2ec);
+        
+    
+        var popup_af55e9f4705672f8126b8a96dbe9f4d6 = L.popup({
+  "maxWidth": 380,
+});
+
+        
+            
+                var html_5c284dac05fa17e3c51e9cfb6142ce3f = $(`<div id="html_5c284dac05fa17e3c51e9cfb6142ce3f" style="width: 100.0%; height: 100.0%;"><div style='font-family:monospace;font-size:12px;min-width:250px'><b>🚗 Congestion Hex</b>  <small>8c3d16a4cad87ff</small><hr style='margin:4px 0'><b>Velocity:</b> 20.1 km/h<br><b>Level:</b> <b style='color:orange'>medium</b><br><b>Vehicles/frame avg:</b> 0.00<br><b>Light:</b> 0.0%  <b>Med:</b> 0.0%  <b>Heavy:</b> 0.0%<br><b>Detail:</b> {}<br><b>Videos (1):</b> ["2026-02-23_19-04-19.mp4"]</div></div>`)[0];
+                popup_af55e9f4705672f8126b8a96dbe9f4d6.setContent(html_5c284dac05fa17e3c51e9cfb6142ce3f);
+            
+        
+
+        polygon_2daf18200f720c428c589b30ca67f63d.bindPopup(popup_af55e9f4705672f8126b8a96dbe9f4d6)
+        ;
+
+        
+    
+    
+            polygon_2daf18200f720c428c589b30ca67f63d.bindTooltip(
+                `<div>
+                     Congestion: medium
+                 </div>`,
+                {
+  "sticky": true,
+}
+            );
+        
+    
+            var polygon_12647eddeb1022e146a76c02ca347eef = L.polygon(
+                [[30.63818572900241, 76.75839895420884], [30.63808662273852, 76.75840778966723], [30.63804493627522, 76.75851566468819], [30.638102355925117, 76.75861470443081], [30.63820146219799, 76.75860586928533], [30.638243148811984, 76.7584979940843]],
+                {"bubblingMouseEvents": true, "color": "orange", "dashArray": null, "dashOffset": null, "fill": true, "fillColor": "orange", "fillOpacity": 0.35, "fillRule": "evenodd", "lineCap": "round", "lineJoin": "round", "noClip": false, "opacity": 1.0, "smoothFactor": 1.0, "stroke": true, "weight": 2}
+            ).addTo(feature_group_223296c2af2c7c022cfa6aceaa1af2ec);
+        
+    
+        var popup_8bfa8608f55607bc0071633ceceef95b = L.popup({
+  "maxWidth": 380,
+});
+
+        
+            
+                var html_7a865e9069b9f33cc0ba040a027d121a = $(`<div id="html_7a865e9069b9f33cc0ba040a027d121a" style="width: 100.0%; height: 100.0%;"><div style='font-family:monospace;font-size:12px;min-width:250px'><b>🚗 Congestion Hex</b>  <small>8c3d16a4c3703ff</small><hr style='margin:4px 0'><b>Velocity:</b> 20.1 km/h<br><b>Level:</b> <b style='color:orange'>medium</b><br><b>Vehicles/frame avg:</b> 0.00<br><b>Light:</b> 0.0%  <b>Med:</b> 0.0%  <b>Heavy:</b> 0.0%<br><b>Detail:</b> {}<br><b>Videos (1):</b> ["2026-02-23_19-04-25.mp4"]</div></div>`)[0];
+                popup_8bfa8608f55607bc0071633ceceef95b.setContent(html_7a865e9069b9f33cc0ba040a027d121a);
+            
+        
+
+        polygon_12647eddeb1022e146a76c02ca347eef.bindPopup(popup_8bfa8608f55607bc0071633ceceef95b)
+        ;
+
+        
+    
+    
+            polygon_12647eddeb1022e146a76c02ca347eef.bindTooltip(
+                `<div>
+                     Congestion: medium
+                 </div>`,
+                {
+  "sticky": true,
+}
+            );
+        
+    
+            var polygon_77d6dbda6fff26239f30b8e72a09791a = L.polygon(
+                [[30.63710658484571, 76.7599533574952], [30.637007479675404, 76.7599621904424], [30.63696579254421, 76.76007006238017], [30.63702321043261, 76.7601691015508], [30.63712231561189, 76.76016026891652], [30.637164002893787, 76.76005239679868]],
+                {"bubblingMouseEvents": true, "color": "orange", "dashArray": null, "dashOffset": null, "fill": true, "fillColor": "orange", "fillOpacity": 0.35, "fillRule": "evenodd", "lineCap": "round", "lineJoin": "round", "noClip": false, "opacity": 1.0, "smoothFactor": 1.0, "stroke": true, "weight": 2}
+            ).addTo(feature_group_223296c2af2c7c022cfa6aceaa1af2ec);
+        
+    
+        var popup_ef506ba020d7ca6dc0079c93830a2281 = L.popup({
+  "maxWidth": 380,
+});
+
+        
+            
+                var html_153c421d7783a9829fbef6ae201d45c3 = $(`<div id="html_153c421d7783a9829fbef6ae201d45c3" style="width: 100.0%; height: 100.0%;"><div style='font-family:monospace;font-size:12px;min-width:250px'><b>🚗 Congestion Hex</b>  <small>8c3d16a4c35e1ff</small><hr style='margin:4px 0'><b>Velocity:</b> 20.1 km/h<br><b>Level:</b> <b style='color:orange'>medium</b><br><b>Vehicles/frame avg:</b> 0.00<br><b>Light:</b> 0.0%  <b>Med:</b> 0.0%  <b>Heavy:</b> 0.0%<br><b>Detail:</b> {}<br><b>Videos (1):</b> ["2026-02-23_19-04-34.mp4"]</div></div>`)[0];
+                popup_ef506ba020d7ca6dc0079c93830a2281.setContent(html_153c421d7783a9829fbef6ae201d45c3);
+            
+        
+
+        polygon_77d6dbda6fff26239f30b8e72a09791a.bindPopup(popup_ef506ba020d7ca6dc0079c93830a2281)
+        ;
+
+        
+    
+    
+            polygon_77d6dbda6fff26239f30b8e72a09791a.bindTooltip(
+                `<div>
+                     Congestion: medium
+                 </div>`,
+                {
+  "sticky": true,
+}
+            );
+        
+    
+            var layer_control_034e98cac20fefd9d20f82202977d0e6_layers = {
+                base_layers : {
+                    "openstreetmap" : tile_layer_9254c02991a93826efa1c7c0db62383b,
+                },
+                overlays :  {
+                    "\ud83d\udcf9 Video Locations" : feature_group_4293efe0a65a6994ca48f47208a2cba7,
+                    "\ud83d\udd73\ufe0f Pothole Events" : feature_group_234334e3700b685beb94dae3c21a9269,
+                    "\ud83d\udd34 Damage Hexagons" : feature_group_2ab0a7194c2b5d59ef795594d6dbb506,
+                    "\ud83d\ude97 Congestion Hexagons" : feature_group_223296c2af2c7c022cfa6aceaa1af2ec,
+                },
+            };
+            let layer_control_034e98cac20fefd9d20f82202977d0e6 = L.control.layers(
+                layer_control_034e98cac20fefd9d20f82202977d0e6_layers.base_layers,
+                layer_control_034e98cac20fefd9d20f82202977d0e6_layers.overlays,
+                {
+  "position": "topright",
+  "collapsed": false,
+  "autoZIndex": true,
+}
+            ).addTo(map_774f6c81306a766f024320b580a95702);
+
+        
+</script>
+</html>

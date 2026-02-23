@@ -592,7 +592,7 @@ def _process_one_video(
             merged_events = event_merger.merge_events(
                 csv_path=str(inferred_csv),
                 video_filename=vname,
-                detection_results=pothole_frame_results,
+                pothole_detections=pothole_frame_results,
                 fps=4.0,
             )
     except Exception as e:

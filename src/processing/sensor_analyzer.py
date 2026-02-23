@@ -108,8 +108,13 @@ class SensorAnalyzer:
                     logger.warning(f"Missing column '{col}' — filling with 0.0")
                     df[col] = 0.0
 
-            # Convert timestamp to datetime
-            df['timestamp'] = pd.to_datetime(df['timestamp'], errors='coerce')
+            # Convert timestamp to datetime — use format='mixed' to suppress
+            # pandas UserWarning when timestamps lack a consistent format string
+            try:
+                df['timestamp'] = pd.to_datetime(df['timestamp'], format='mixed', errors='coerce')
+            except TypeError:
+                # Older pandas (< 2.0) doesn't support format='mixed'
+                df['timestamp'] = pd.to_datetime(df['timestamp'], infer_datetime_format=True, errors='coerce')
             df = df.dropna(subset=['timestamp'])
 
             if df.empty:
