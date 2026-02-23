@@ -1,5 +1,6 @@
 """
 Sensor data analysis from CSV files.
+Robust handling of missing/corrupt sensor data with nearest-neighbor interpolation.
 """
 
 import sys
@@ -18,504 +19,564 @@ from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
+# GPS bounding box for India (loose) — reject clearly impossible coordinates
+_GPS_LAT_MIN, _GPS_LAT_MAX = -10.0, 40.0
+_GPS_LON_MIN, _GPS_LON_MAX = 60.0, 100.0
+
+
+def _safe_float(value, default: float = 0.0) -> float:
+    """Convert value to float safely, returning default on NaN/Inf/error."""
+    try:
+        v = float(value)
+        if np.isnan(v) or np.isinf(v):
+            return default
+        return v
+    except (TypeError, ValueError):
+        return default
+
 
 class SensorAnalyzer:
-    """Analyzes sensor data from CSV files."""
-    
+    """Analyzes sensor data from CSV files with robust fault handling."""
+
     def __init__(self, config: ProcessingConfig):
-        """
-        Initialize SensorAnalyzer.
-        
-        Args:
-            config: Processing configuration
-        """
         self.config = config
         self.spike_threshold = config.acceleration_spike_threshold
-        logger.info("SensorAnalyzer initialized")
-    
+
+    # ------------------------------------------------------------------
+    # CSV Loading
+    # ------------------------------------------------------------------
+
     def load_csv(self, csv_path: str) -> Optional[pd.DataFrame]:
         """
-        Load and validate CSV file. Supports two formats:
-        1. Old format: timestamp, lat, lon, velocity, accelerometer_x/y/z, gyroscope_x/y/z
-        2. New format: Time, SensorType, Value1/2/3, Latitude, Longitude, Speed
-        
-        Args:
-            csv_path: Path to CSV file
-            
-        Returns:
-            DataFrame or None if error
+        Load and validate CSV file.  Supports:
+          1. Old format: timestamp, lat, lon, velocity, accelerometer_x/y/z, gyroscope_x/y/z
+          2. New format: Time, SensorType, Value1/2/3, Latitude, Longitude, Speed
+
+        Missing columns are synthesized with zeros where feasible so that downstream
+        code always gets a consistent DataFrame.
         """
         try:
-            # Use python engine with sep=None to auto-detect separators and tolerate stray whitespace.
-            # Skip bad lines instead of failing the whole pipeline on noisy CSVs.
-            # Use na_values to handle common NA representations
-            df = pd.read_csv(
-                csv_path, 
-                sep=None, 
-                engine='python', 
-                on_bad_lines='skip',
-                na_values=['', 'NA', 'N/A', 'null', 'NULL', 'None']
-            )
-            
-            # Check if this is the new format (Time, SensorType/SensorTyp, Value1, etc.)
-            # Handle both full and truncated column names
-            sensor_type_col = None
-            if 'SensorType' in df.columns:
-                sensor_type_col = 'SensorType'
-            elif 'SensorTyp' in df.columns:
-                sensor_type_col = 'SensorTyp'
-            
-            if sensor_type_col and 'Time' in df.columns:
-                logger.info(f"Detected new CSV format (using '{sensor_type_col}' column), transforming...")
+            # Try comma separator first (expected format), fall back to auto-detect
+            try:
+                df = pd.read_csv(
+                    csv_path,
+                    sep=',',
+                    on_bad_lines='skip',
+                    na_values=['', 'NA', 'N/A', 'null', 'NULL', 'None', 'nan', 'NaN'],
+                )
+            except Exception:
+                df = pd.read_csv(
+                    csv_path,
+                    sep=None,
+                    engine='python',
+                    on_bad_lines='skip',
+                    na_values=['', 'NA', 'N/A', 'null', 'NULL', 'None', 'nan', 'NaN'],
+                )
+
+            if df.empty:
+                logger.warning(f"CSV is empty: {csv_path}")
+                return None
+
+            # --- Normalise column names (strip whitespace) ---
+            df.columns = [c.strip() for c in df.columns]
+
+            # Detect new-format CSV
+            sensor_type_col = self._detect_sensor_type_column(df)
+            time_col = self._find_column(df, ['Time', 'time', 'TIME'])
+
+            if sensor_type_col and time_col:
+                logger.info(f"New CSV format detected (sensor_type_col='{sensor_type_col}'), transforming")
                 df = self._transform_new_format(df, sensor_type_col)
-                if df is None:
+                if df is None or df.empty:
                     return None
-            
-            # Validate required columns
+            else:
+                # Old format — try to map common column name variations
+                df = self._normalise_old_format_columns(df)
+
+            # --- Repair missing columns with zeros ---
             required_columns = [
                 'timestamp', 'lat', 'lon', 'velocity',
                 'accelerometer_x', 'accelerometer_y', 'accelerometer_z',
-                'gyroscope_x', 'gyroscope_y', 'gyroscope_z'
+                'gyroscope_x', 'gyroscope_y', 'gyroscope_z',
             ]
-            
-            missing_columns = [col for col in required_columns if col not in df.columns]
-            if missing_columns:
-                logger.error(f"Missing columns in CSV: {missing_columns}")
+            for col in required_columns:
+                if col not in df.columns:
+                    if col == 'timestamp':
+                        # Can't synthesize a timestamp — if truly missing, bail
+                        logger.error(f"CSV has no timestamp column: {csv_path}")
+                        return None
+                    logger.warning(f"Missing column '{col}' — filling with 0.0")
+                    df[col] = 0.0
+
+            # Convert timestamp to datetime
+            df['timestamp'] = pd.to_datetime(df['timestamp'], errors='coerce')
+            df = df.dropna(subset=['timestamp'])
+
+            if df.empty:
+                logger.warning(f"No valid timestamps in CSV: {csv_path}")
                 return None
-            
-            # Convert timestamp to datetime if not already
-            if df['timestamp'].dtype == 'object':
-                df['timestamp'] = pd.to_datetime(df['timestamp'])
-            
-            logger.info(f"Loaded CSV with {len(df)} rows")
+
+            # --- Interpolate sensor gaps ---
+            df = self._interpolate_sensor_gaps(df)
+
+            # --- Validate & clamp GPS ---
+            df = self._validate_gps(df)
+
+            logger.info(f"Loaded CSV: {len(df)} rows from {_Path(csv_path).name}")
             return df
-            
+
         except Exception as e:
-            logger.error(f"Error loading CSV {csv_path}: {e}")
+            logger.error(f"Failed to load CSV {csv_path}: {e}", exc_info=True)
             return None
-    
-    def _transform_new_format(self, df: pd.DataFrame, sensor_type_col: str = 'SensorType') -> Optional[pd.DataFrame]:
-        """
-        Transform new CSV format to expected format.
-        New format: Time, SensorType, Value1, Value2, Value3, Latitude, Longitude, Speed, Pothole
-        Expected: timestamp, lat, lon, velocity, accelerometer_x/y/z, gyroscope_x/y/z, Pothole_flag
-        
-        Args:
-            df: DataFrame with new format columns
-            sensor_type_col: Name of the sensor type column (SensorType or SensorTyp)
-            
-        Returns:
-            Transformed DataFrame or None if error
-        """
+
+    # ------------------------------------------------------------------
+    # Column detection helpers
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _detect_sensor_type_column(df: pd.DataFrame) -> Optional[str]:
+        for candidate in ('SensorType', 'SensorTyp', 'sensortype', 'sensor_type'):
+            if candidate in df.columns:
+                return candidate
+        # Case-insensitive fallback
+        lower_map = {c.lower(): c for c in df.columns}
+        for key in ('sensortype', 'sensortyp', 'sensor_type'):
+            if key in lower_map:
+                return lower_map[key]
+        return None
+
+    @staticmethod
+    def _find_column(df: pd.DataFrame, candidates: List[str]) -> Optional[str]:
+        for c in candidates:
+            if c in df.columns:
+                return c
+        lower_map = {c.lower(): c for c in df.columns}
+        for c in candidates:
+            if c.lower() in lower_map:
+                return lower_map[c.lower()]
+        return None
+
+    def _normalise_old_format_columns(self, df: pd.DataFrame) -> pd.DataFrame:
+        """Map common column-name variations in old-format CSVs to canonical names."""
+        alias_map = {
+            'timestamp': ['timestamp', 'Timestamp', 'time', 'Time', 'datetime', 'DateTime'],
+            'lat': ['lat', 'Lat', 'latitude', 'Latitude', 'LAT'],
+            'lon': ['lon', 'Lon', 'lng', 'Lng', 'longitude', 'Longitude', 'LON'],
+            'velocity': ['velocity', 'Velocity', 'speed', 'Speed', 'SPEED'],
+            'accelerometer_x': ['accelerometer_x', 'accel_x', 'acc_x', 'Accelerometer_x'],
+            'accelerometer_y': ['accelerometer_y', 'accel_y', 'acc_y', 'Accelerometer_y'],
+            'accelerometer_z': ['accelerometer_z', 'accel_z', 'acc_z', 'Accelerometer_z'],
+            'gyroscope_x': ['gyroscope_x', 'gyro_x', 'Gyroscope_x'],
+            'gyroscope_y': ['gyroscope_y', 'gyro_y', 'Gyroscope_y'],
+            'gyroscope_z': ['gyroscope_z', 'gyro_z', 'Gyroscope_z'],
+        }
+        rename = {}
+        existing_lower = {c.lower(): c for c in df.columns}
+        for canonical, aliases in alias_map.items():
+            if canonical in df.columns:
+                continue
+            for alias in aliases:
+                if alias in df.columns:
+                    rename[alias] = canonical
+                    break
+                if alias.lower() in existing_lower:
+                    rename[existing_lower[alias.lower()]] = canonical
+                    break
+        if rename:
+            df = df.rename(columns=rename)
+        return df
+
+    # ------------------------------------------------------------------
+    # New-format CSV transform
+    # ------------------------------------------------------------------
+
+    def _transform_new_format(self, df: pd.DataFrame, sensor_type_col: str) -> Optional[pd.DataFrame]:
+        """Transform SensorType-row CSV into canonical column format."""
         try:
-            logger.info(f"Transforming new CSV format with {len(df)} rows, sensor_type_col={sensor_type_col}")
-            
-            # Create separate dataframes for accelerometer and gyroscope
-            accel_mask = df[sensor_type_col].str.startswith('Accelero', na=False)
-            gyro_mask = df[sensor_type_col].str.startswith('Gyro', na=False)
-            
+            accel_mask = df[sensor_type_col].astype(str).str.lower().str.startswith('accelero')
+            gyro_mask = df[sensor_type_col].astype(str).str.lower().str.startswith('gyro')
+
             accel_df = df[accel_mask].copy()
             gyro_df = df[gyro_mask].copy()
-            
-            logger.info(f"Found {len(accel_df)} accelerometer rows, {len(gyro_df)} gyroscope rows")
-            
-            if len(accel_df) == 0 and len(gyro_df) == 0:
-                logger.warning("No accelerometer or gyroscope data found")
+
+            if accel_df.empty and gyro_df.empty:
+                logger.warning("No accelerometer or gyroscope rows in new-format CSV")
                 return None
-            
-            # Rename columns for accelerometer data
+
+            # Rename value columns
             accel_df = accel_df.rename(columns={
-                'Value1': 'accelerometer_x',
-                'Value2': 'accelerometer_y', 
-                'Value3': 'accelerometer_z',
-                'Latitude': 'lat',
-                'Longitude': 'lon',
-                'Speed': 'velocity'
+                'Value1': 'accelerometer_x', 'Value2': 'accelerometer_y', 'Value3': 'accelerometer_z',
+                'Latitude': 'lat', 'Longitude': 'lon', 'Speed': 'velocity',
             })
-            
-            # Rename columns for gyroscope data
             gyro_df = gyro_df.rename(columns={
-                'Value1': 'gyroscope_x',
-                'Value2': 'gyroscope_y',
-                'Value3': 'gyroscope_z'
+                'Value1': 'gyroscope_x', 'Value2': 'gyroscope_y', 'Value3': 'gyroscope_z',
             })
-            
-            # Parse timestamps - format is HH:MM:SS.mmm
-            # We'll keep as string for now and convert later with date context
-            accel_df['Time_str'] = accel_df['Time'].astype(str)
-            gyro_df['Time_str'] = gyro_df['Time'].astype(str)
-            
-            # Merge on Time to get complete rows with both sensor types
-            # Use outer join to keep all data, then forward/backward fill missing values
+
+            # Find time column
+            time_col = self._find_column(df, ['Time', 'time', 'TIME']) or 'Time'
+
+            accel_cols = [c for c in [time_col, 'accelerometer_x', 'accelerometer_y', 'accelerometer_z',
+                                      'lat', 'lon', 'velocity'] if c in accel_df.columns]
+            # Include Pothole column if present
+            pothole_col = self._find_column(accel_df, ['Pothole', 'pothole', 'Pothole_flag'])
+            if pothole_col and pothole_col in accel_df.columns:
+                accel_cols.append(pothole_col)
+
+            gyro_cols = [c for c in [time_col, 'gyroscope_x', 'gyroscope_y', 'gyroscope_z']
+                         if c in gyro_df.columns]
+
             merged_df = pd.merge(
-                accel_df[['Time', 'Time_str', 'accelerometer_x', 'accelerometer_y', 'accelerometer_z', 'lat', 'lon', 'velocity', 'Pothole']],
-                gyro_df[['Time', 'gyroscope_x', 'gyroscope_y', 'gyroscope_z']],
-                on='Time',
-                how='outer'
+                accel_df[accel_cols], gyro_df[gyro_cols],
+                on=time_col, how='outer',
             )
-            
-            # Forward fill missing sensor values (gyro and accel readings come at slightly different times)
-            sensor_cols = ['accelerometer_x', 'accelerometer_y', 'accelerometer_z', 
-                          'gyroscope_x', 'gyroscope_y', 'gyroscope_z']
+
+            # Interpolate gaps from staggered sensor readings
+            sensor_cols = ['accelerometer_x', 'accelerometer_y', 'accelerometer_z',
+                           'gyroscope_x', 'gyroscope_y', 'gyroscope_z']
             for col in sensor_cols:
                 if col in merged_df.columns:
-                    merged_df[col] = merged_df[col].ffill().bfill()
-            
-            # Forward fill location and velocity
+                    merged_df[col] = pd.to_numeric(merged_df[col], errors='coerce')
+                    merged_df[col] = merged_df[col].interpolate(method='nearest').ffill().bfill()
+
             for col in ['lat', 'lon', 'velocity']:
                 if col in merged_df.columns:
-                    merged_df[col] = merged_df[col].ffill().bfill()
-            
-            # Rename Pothole to Pothole_flag for consistency
-            if 'Pothole' in merged_df.columns:
-                merged_df['Pothole_flag'] = merged_df['Pothole'].fillna(0)
-            
-            # Keep Time column as 'timestamp' string (will be converted with date later)
-            merged_df['timestamp'] = merged_df['Time']
-            
-            # Drop rows with missing critical sensor data
-            required_cols = ['accelerometer_x', 'gyroscope_x']
-            merged_df = merged_df.dropna(subset=[c for c in required_cols if c in merged_df.columns])
-            
-            # Remove duplicates based on Time
-            merged_df = merged_df.drop_duplicates(subset=['Time'], keep='first')
-            
-            # Select and reorder final columns
-            final_cols = ['timestamp', 'lat', 'lon', 'velocity', 
-                         'accelerometer_x', 'accelerometer_y', 'accelerometer_z',
-                         'gyroscope_x', 'gyroscope_y', 'gyroscope_z', 'Pothole_flag']
+                    merged_df[col] = pd.to_numeric(merged_df[col], errors='coerce')
+                    merged_df[col] = merged_df[col].interpolate(method='linear').ffill().bfill()
+
+            # Pothole flag
+            if pothole_col and pothole_col in merged_df.columns:
+                merged_df['Pothole_flag'] = pd.to_numeric(merged_df[pothole_col], errors='coerce').fillna(0)
+            elif 'Pothole' in merged_df.columns:
+                merged_df['Pothole_flag'] = pd.to_numeric(merged_df['Pothole'], errors='coerce').fillna(0)
+
+            merged_df['timestamp'] = merged_df[time_col]
+            merged_df = merged_df.drop_duplicates(subset=[time_col], keep='first')
+
+            # Keep canonical columns
+            final_cols = ['timestamp', 'lat', 'lon', 'velocity',
+                          'accelerometer_x', 'accelerometer_y', 'accelerometer_z',
+                          'gyroscope_x', 'gyroscope_y', 'gyroscope_z', 'Pothole_flag']
             final_cols = [c for c in final_cols if c in merged_df.columns]
-            
             result_df = merged_df[final_cols].copy()
-            
-            logger.info(f"Transformed to {len(result_df)} complete sensor readings")
-            logger.info(f"Final columns: {list(result_df.columns)}")
-            
+
+            logger.info(f"Transformed new-format CSV: {len(result_df)} rows")
             return result_df
-            
+
         except Exception as e:
-            logger.error(f"Error transforming new format CSV: {e}", exc_info=True)
+            logger.error(f"Error transforming new-format CSV: {e}", exc_info=True)
             return None
-    
+
+    # ------------------------------------------------------------------
+    # Sensor gap interpolation
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _interpolate_sensor_gaps(df: pd.DataFrame) -> pd.DataFrame:
+        """
+        Fill gaps in sensor data using nearest-neighbor or linear interpolation.
+        GPS columns use linear interpolation; IMU columns use nearest.
+        Falls back to ffill/bfill if scipy-based interpolation fails.
+        """
+        imu_cols = ['accelerometer_x', 'accelerometer_y', 'accelerometer_z',
+                     'gyroscope_x', 'gyroscope_y', 'gyroscope_z']
+        gps_cols = ['lat', 'lon', 'velocity']
+
+        # Save original index and reset to numeric RangeIndex so scipy interp works
+        orig_index = df.index
+        df = df.reset_index(drop=True)
+
+        for col in imu_cols:
+            if col in df.columns:
+                df[col] = pd.to_numeric(df[col], errors='coerce')
+                nan_before = df[col].isna().sum()
+                if nan_before > 0:
+                    try:
+                        df[col] = df[col].interpolate(method='nearest').ffill().bfill()
+                    except (TypeError, ValueError):
+                        df[col] = df[col].ffill().bfill()
+                    filled = nan_before - df[col].isna().sum()
+                    if filled > 0:
+                        logger.debug(f"Interpolated {filled}/{nan_before} gaps in {col}")
+
+        for col in gps_cols:
+            if col in df.columns:
+                df[col] = pd.to_numeric(df[col], errors='coerce')
+                nan_before = df[col].isna().sum()
+                if nan_before > 0:
+                    try:
+                        df[col] = df[col].interpolate(method='linear').ffill().bfill()
+                    except (TypeError, ValueError):
+                        df[col] = df[col].ffill().bfill()
+                    filled = nan_before - df[col].isna().sum()
+                    if filled > 0:
+                        logger.debug(f"Interpolated {filled}/{nan_before} gaps in {col}")
+
+        df.index = orig_index
+        return df
+
+    # ------------------------------------------------------------------
+    # GPS validation
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _validate_gps(df: pd.DataFrame) -> pd.DataFrame:
+        """
+        Mark clearly invalid GPS coordinates as NaN, then re-fill with nearest valid.
+        Coordinates at exactly (0, 0) or outside a generous India bounding box are invalid.
+        """
+        if 'lat' not in df.columns or 'lon' not in df.columns:
+            return df
+
+        invalid_mask = (
+            (df['lat'] == 0.0) & (df['lon'] == 0.0)
+        ) | (
+            (df['lat'] < _GPS_LAT_MIN) | (df['lat'] > _GPS_LAT_MAX) |
+            (df['lon'] < _GPS_LON_MIN) | (df['lon'] > _GPS_LON_MAX)
+        )
+
+        invalid_count = invalid_mask.sum()
+        if invalid_count > 0 and invalid_count < len(df):
+            df.loc[invalid_mask, 'lat'] = np.nan
+            df.loc[invalid_mask, 'lon'] = np.nan
+            df['lat'] = df['lat'].interpolate(method='nearest').ffill().bfill()
+            df['lon'] = df['lon'].interpolate(method='nearest').ffill().bfill()
+            logger.info(f"Repaired {invalid_count} invalid GPS entries via nearest-neighbor")
+        elif invalid_count == len(df):
+            logger.warning("All GPS coordinates are invalid — location will be unavailable")
+
+        return df
+
+    # ------------------------------------------------------------------
+    # Metric calculations (NaN-safe)
+    # ------------------------------------------------------------------
+
     def calculate_roughness_index(self, df: pd.DataFrame) -> float:
-        """
-        Calculate roughness index from acceleration data.
-        Formula: sqrt(sum of squared acceleration deltas) / number of samples
-        
-        Args:
-            df: DataFrame with accelerometer data
-            
-        Returns:
-            Roughness index value
-        """
         try:
-            # Calculate magnitude of acceleration vector
-            acc_magnitude = np.sqrt(
-                df['accelerometer_x']**2 +
-                df['accelerometer_y']**2 +
-                df['accelerometer_z']**2
-            )
-            
-            # Calculate deltas
+            ax = df['accelerometer_x'].dropna().values
+            ay = df['accelerometer_y'].dropna().values
+            az = df['accelerometer_z'].dropna().values
+            n = min(len(ax), len(ay), len(az))
+            if n < 2:
+                return 0.0
+            acc_magnitude = np.sqrt(ax[:n]**2 + ay[:n]**2 + az[:n]**2)
             deltas = np.diff(acc_magnitude)
-            
-            # Calculate roughness index
-            roughness = np.sqrt(np.sum(deltas**2)) / len(deltas) if len(deltas) > 0 else 0.0
-            
-            return float(roughness)
-            
-        except Exception as e:
-            logger.error(f"Error calculating roughness index: {e}")
+            return _safe_float(np.sqrt(np.sum(deltas**2)) / len(deltas))
+        except Exception:
             return 0.0
-    
+
     def calculate_spike_index(self, df: pd.DataFrame) -> float:
-        """
-        Calculate spike index - ratio of acceleration spikes above threshold.
-        
-        Args:
-            df: DataFrame with accelerometer data
-            
-        Returns:
-            Spike index (0-1)
-        """
         try:
-            # Calculate acceleration magnitude
-            acc_magnitude = np.sqrt(
-                df['accelerometer_x']**2 +
-                df['accelerometer_y']**2 +
-                df['accelerometer_z']**2
-            )
-            
-            # Calculate standard deviation
+            ax = df['accelerometer_x'].dropna().values
+            ay = df['accelerometer_y'].dropna().values
+            az = df['accelerometer_z'].dropna().values
+            n = min(len(ax), len(ay), len(az))
+            if n < 2:
+                return 0.0
+            acc_magnitude = np.sqrt(ax[:n]**2 + ay[:n]**2 + az[:n]**2)
             std_dev = np.std(acc_magnitude)
             mean_acc = np.mean(acc_magnitude)
-            
-            # Count spikes above threshold
+            if std_dev == 0:
+                return 0.0
             threshold = mean_acc + (self.spike_threshold * std_dev)
             spike_count = np.sum(acc_magnitude > threshold)
-            
-            # Calculate spike index
-            spike_index = spike_count / len(acc_magnitude) if len(acc_magnitude) > 0 else 0.0
-            
-            return float(spike_index)
-            
-        except Exception as e:
-            logger.error(f"Error calculating spike index: {e}")
+            return _safe_float(spike_count / len(acc_magnitude))
+        except Exception:
             return 0.0
-    
+
     def calculate_vertical_displacement(self, df: pd.DataFrame) -> float:
-        """
-        Calculate vertical displacement by double integration of vertical acceleration.
-        
-        Args:
-            df: DataFrame with accelerometer data
-            
-        Returns:
-            Vertical displacement in meters
-        """
         try:
-            # Get vertical acceleration (z-axis)
-            acc_z = df['accelerometer_z'].values
-            
-            # Estimate time intervals (assuming regular sampling)
+            acc_z = df['accelerometer_z'].dropna().values
+            if len(acc_z) < 2:
+                return 0.0
             if 'timestamp' in df.columns:
-                time_diffs = df['timestamp'].diff().dt.total_seconds()
+                time_diffs = df['timestamp'].diff().dt.total_seconds().dropna()
                 dt = time_diffs.median()
+                if pd.isna(dt) or dt <= 0:
+                    dt = 0.1
             else:
-                dt = 0.1  # Default 100ms sampling
-            
-            # First integration to get velocity
+                dt = 0.1
             velocity_z = np.cumsum(acc_z) * dt
-            
-            # Second integration to get displacement
             displacement = np.cumsum(velocity_z) * dt
-            
-            # Return total displacement (absolute)
-            total_displacement = np.abs(displacement[-1]) if len(displacement) > 0 else 0.0
-            
-            return float(total_displacement)
-            
-        except Exception as e:
-            logger.error(f"Error calculating vertical displacement: {e}")
+            return _safe_float(np.abs(displacement[-1]))
+        except Exception:
             return 0.0
-    
+
     def calculate_jerk_magnitude(self, df: pd.DataFrame) -> float:
-        """
-        Calculate average jerk magnitude (rate of change of acceleration).
-        
-        Args:
-            df: DataFrame with accelerometer data
-            
-        Returns:
-            Average jerk magnitude
-        """
         try:
-            # Calculate acceleration magnitude
-            acc_magnitude = np.sqrt(
-                df['accelerometer_x']**2 +
-                df['accelerometer_y']**2 +
-                df['accelerometer_z']**2
-            )
-            
-            # Calculate jerk (derivative of acceleration)
+            ax = df['accelerometer_x'].dropna().values
+            ay = df['accelerometer_y'].dropna().values
+            az = df['accelerometer_z'].dropna().values
+            n = min(len(ax), len(ay), len(az))
+            if n < 2:
+                return 0.0
+            acc_magnitude = np.sqrt(ax[:n]**2 + ay[:n]**2 + az[:n]**2)
             jerk = np.abs(np.diff(acc_magnitude))
-            
-            # Return average jerk
-            avg_jerk = np.mean(jerk) if len(jerk) > 0 else 0.0
-            
-            return float(avg_jerk)
-            
-        except Exception as e:
-            logger.error(f"Error calculating jerk magnitude: {e}")
+            return _safe_float(np.mean(jerk))
+        except Exception:
             return 0.0
-    
+
     def calculate_ride_comfort_score(self, sensor_metrics: Dict[str, float]) -> float:
-        """
-        Calculate ride comfort score using weighted combination of metrics.
-        Score range: 0-100 (higher is better comfort)
-        
-        Args:
-            sensor_metrics: Dictionary with roughness_index, spike_index, etc.
-            
-        Returns:
-            Ride comfort score (0-100)
-        """
         try:
             weights = self.config.ride_comfort_weights
-            
-            # Normalize each metric to 0-1 range (higher = worse)
-            # These normalization factors are approximate and may need tuning
             roughness_norm = min(sensor_metrics.get('roughness_index', 0) / 10.0, 1.0)
-            spike_norm = sensor_metrics.get('spike_index', 0)  # Already 0-1
+            spike_norm = sensor_metrics.get('spike_index', 0)
             displacement_norm = min(sensor_metrics.get('vertical_displacement', 0) / 1.0, 1.0)
             jerk_norm = min(sensor_metrics.get('jerk_magnitude', 0) / 5.0, 1.0)
-            
-            # Calculate weighted discomfort score (0-1, higher = worse)
             discomfort = (
                 weights['roughness_index'] * roughness_norm +
                 weights['spike_index'] * spike_norm +
                 weights['vertical_displacement'] * displacement_norm +
                 weights['jerk_magnitude'] * jerk_norm
             )
-            
-            # Convert to comfort score (0-100, higher = better)
-            comfort_score = (1.0 - discomfort) * 100
-            
-            return max(0.0, min(100.0, comfort_score))
-            
-        except Exception as e:
-            logger.error(f"Error calculating ride comfort score: {e}")
-            return 50.0  # Default middle score
-    
-    def analyze_sensor_data(self, csv_path: str) -> Optional[Dict[str, Any]]:
+            return max(0.0, min(100.0, (1.0 - discomfort) * 100))
+        except Exception:
+            return 50.0
+
+    # ------------------------------------------------------------------
+    # Main analysis entry point — NEVER returns None
+    # ------------------------------------------------------------------
+
+    def analyze_sensor_data(self, csv_path: str) -> Dict[str, Any]:
         """
         Perform complete sensor data analysis.
-        
-        Args:
-            csv_path: Path to CSV file
-            
-        Returns:
-            Dictionary with all sensor metrics
+
+        Returns a metrics dict with safe defaults — **never** returns None.
+        Downstream code can always rely on this returning usable data.
         """
+        SAFE_DEFAULTS: Dict[str, Any] = {
+            'sensor_averages': {
+                'acc_x_avg': 0.0, 'acc_y_avg': 0.0, 'acc_z_avg': 0.0,
+                'gyro_x_avg': 0.0, 'gyro_y_avg': 0.0, 'gyro_z_avg': 0.0,
+            },
+            'derived_metrics': {
+                'roughness_index': 0.0, 'spike_index': 0.0,
+                'vertical_displacement': 0.0, 'jerk_magnitude': 0.0,
+                'ride_comfort_score': 50.0,
+            },
+            'velocity_avg': 0.0,
+            'location': {'lat': 0.0, 'lon': 0.0},
+            'sample_count': 0,
+            'data_quality': 'none',
+        }
+
         df = self.load_csv(csv_path)
-        if df is None:
-            return None
-        
+        if df is None or df.empty:
+            logger.warning(f"Could not load CSV — returning safe defaults for {_Path(csv_path).name}")
+            return SAFE_DEFAULTS
+
         try:
-            # Calculate basic statistics
-            acc_x_avg = df['accelerometer_x'].mean()
-            acc_y_avg = df['accelerometer_y'].mean()
-            acc_z_avg = df['accelerometer_z'].mean()
-            gyro_x_avg = df['gyroscope_x'].mean()
-            gyro_y_avg = df['gyroscope_y'].mean()
-            gyro_z_avg = df['gyroscope_z'].mean()
-            velocity_avg = df['velocity'].mean()
-            
-            # Calculate derived metrics
+            # Determine data quality
+            sensor_columns = ['accelerometer_x', 'accelerometer_y', 'accelerometer_z',
+                              'gyroscope_x', 'gyroscope_y', 'gyroscope_z', 'velocity']
+            total_cells = len(df) * len(sensor_columns)
+            nan_cells = sum(df[c].isna().sum() for c in sensor_columns if c in df.columns)
+            nan_ratio = nan_cells / total_cells if total_cells > 0 else 1.0
+            data_quality = 'good' if nan_ratio < 0.1 else ('partial' if nan_ratio < 0.5 else 'none')
+
+            # Calculate basic statistics (NaN-safe)
+            acc_x_avg = _safe_float(df['accelerometer_x'].mean())
+            acc_y_avg = _safe_float(df['accelerometer_y'].mean())
+            acc_z_avg = _safe_float(df['accelerometer_z'].mean())
+            gyro_x_avg = _safe_float(df['gyroscope_x'].mean())
+            gyro_y_avg = _safe_float(df['gyroscope_y'].mean())
+            gyro_z_avg = _safe_float(df['gyroscope_z'].mean())
+            velocity_avg = _safe_float(df['velocity'].mean())
+
+            # Derived metrics
             roughness_index = self.calculate_roughness_index(df)
             spike_index = self.calculate_spike_index(df)
             vertical_displacement = self.calculate_vertical_displacement(df)
             jerk_magnitude = self.calculate_jerk_magnitude(df)
-            
-            # Calculate ride comfort score
-            sensor_metrics_dict = {
+            ride_comfort_score = self.calculate_ride_comfort_score({
                 'roughness_index': roughness_index,
                 'spike_index': spike_index,
                 'vertical_displacement': vertical_displacement,
-                'jerk_magnitude': jerk_magnitude
-            }
-            ride_comfort_score = self.calculate_ride_comfort_score(sensor_metrics_dict)
-            
-            # Get location data (use median for representative location)
-            # Fill missing lat/lon with nearest valid values first
-            df['lat'] = df['lat'].ffill().bfill()
-            df['lon'] = df['lon'].ffill().bfill()
-            
-            lat = df['lat'].median()
-            lon = df['lon'].median()
-            
-            # Handle case where all lat/lon are NaN
-            if pd.isna(lat) or pd.isna(lon):
-                logger.warning("All lat/lon values are missing, using 0.0")
-                lat = 0.0
-                lon = 0.0
-            
+                'jerk_magnitude': jerk_magnitude,
+            })
+
+            # Location — use median of valid GPS
+            lat = _safe_float(df['lat'].median())
+            lon = _safe_float(df['lon'].median())
+
             metrics = {
                 'sensor_averages': {
-                    'acc_x_avg': float(acc_x_avg),
-                    'acc_y_avg': float(acc_y_avg),
-                    'acc_z_avg': float(acc_z_avg),
-                    'gyro_x_avg': float(gyro_x_avg),
-                    'gyro_y_avg': float(gyro_y_avg),
-                    'gyro_z_avg': float(gyro_z_avg)
+                    'acc_x_avg': acc_x_avg, 'acc_y_avg': acc_y_avg, 'acc_z_avg': acc_z_avg,
+                    'gyro_x_avg': gyro_x_avg, 'gyro_y_avg': gyro_y_avg, 'gyro_z_avg': gyro_z_avg,
                 },
                 'derived_metrics': {
-                    'roughness_index': float(roughness_index),
-                    'spike_index': float(spike_index),
-                    'vertical_displacement': float(vertical_displacement),
-                    'jerk_magnitude': float(jerk_magnitude),
-                    'ride_comfort_score': float(ride_comfort_score)
+                    'roughness_index': roughness_index,
+                    'spike_index': spike_index,
+                    'vertical_displacement': vertical_displacement,
+                    'jerk_magnitude': jerk_magnitude,
+                    'ride_comfort_score': ride_comfort_score,
                 },
-                'velocity_avg': float(velocity_avg),
-                'location': {
-                    'lat': float(lat),
-                    'lon': float(lon)
-                },
-                'sample_count': len(df)
+                'velocity_avg': velocity_avg,
+                'location': {'lat': lat, 'lon': lon},
+                'sample_count': len(df),
+                'data_quality': data_quality,
             }
-            
-            logger.info(f"Sensor analysis complete: {metrics['sample_count']} samples")
+
+            logger.info(f"Sensor analysis: {len(df)} samples, quality={data_quality}")
             return metrics
-            
+
         except Exception as e:
-            logger.error(f"Error analyzing sensor data: {e}")
-            return None
-    
-    def get_time_window_data(
-        self,
-        df: pd.DataFrame,
-        start_time: datetime,
-        end_time: datetime
-    ) -> pd.DataFrame:
-        """
-        Extract data for a specific time window.
-        
-        Args:
-            df: DataFrame with timestamp column
-            start_time: Start timestamp
-            end_time: End timestamp
-            
-        Returns:
-            Filtered DataFrame
-        """
+            logger.error(f"Error in sensor analysis — returning safe defaults: {e}")
+            return SAFE_DEFAULTS
+
+    # ------------------------------------------------------------------
+    # Timestamp-based lookups
+    # ------------------------------------------------------------------
+
+    def get_time_window_data(self, df: pd.DataFrame,
+                             start_time: datetime, end_time: datetime) -> pd.DataFrame:
         mask = (df['timestamp'] >= start_time) & (df['timestamp'] <= end_time)
         return df[mask]
-    
+
     def get_location_at_timestamp(
         self,
         df: pd.DataFrame,
         target_time: datetime,
-        tolerance_seconds: float = 5.0
+        tolerance_seconds: float = 10.0,
     ) -> Tuple[float, float]:
         """
-        Get lat/lon for a specific timestamp with fallback to nearest valid value.
-        
-        Args:
-            df: DataFrame with timestamp, lat, lon columns
-            target_time: Target timestamp to find location for
-            tolerance_seconds: Max time difference to search for valid location
-            
-        Returns:
-            Tuple of (lat, lon), returns (0.0, 0.0) if not found
+        Get GPS for a specific timestamp, with cascading fallbacks:
+          1. Exact match within tolerance
+          2. Nearest valid reading (any distance)
+          3. Median of all valid readings
+          4. (0.0, 0.0) — genuinely no GPS available
         """
         try:
-            if df is None or len(df) == 0:
+            if df is None or df.empty:
                 return (0.0, 0.0)
-            
-            # Ensure lat/lon have no NaN by forward/backward fill
+
             df_filled = df.copy()
-            df_filled['lat'] = df_filled['lat'].ffill().bfill()
-            df_filled['lon'] = df_filled['lon'].ffill().bfill()
-            
-            # Find the closest timestamp
+            df_filled['lat'] = pd.to_numeric(df_filled['lat'], errors='coerce')
+            df_filled['lon'] = pd.to_numeric(df_filled['lon'], errors='coerce')
+            df_filled['lat'] = df_filled['lat'].interpolate(method='nearest').ffill().bfill()
+            df_filled['lon'] = df_filled['lon'].interpolate(method='nearest').ffill().bfill()
+
             if 'timestamp' not in df_filled.columns:
-                # Use median if no timestamp
-                return (float(df_filled['lat'].median()), float(df_filled['lon'].median()))
-            
-            # Calculate time differences
+                lat = _safe_float(df_filled['lat'].median())
+                lon = _safe_float(df_filled['lon'].median())
+                return (lat, lon)
+
             time_diffs = (df_filled['timestamp'] - target_time).abs()
             min_idx = time_diffs.idxmin()
             min_diff = time_diffs[min_idx].total_seconds()
-            
+
             if min_diff <= tolerance_seconds:
-                lat = df_filled.loc[min_idx, 'lat']
-                lon = df_filled.loc[min_idx, 'lon']
-                return (float(lat), float(lon))
-            else:
-                # Fallback to median if no close timestamp found
-                logger.warning(f"No location within {tolerance_seconds}s of {target_time}, using median")
-                return (float(df_filled['lat'].median()), float(df_filled['lon'].median()))
-                
-        except Exception as e:
-            logger.error(f"Error getting location at timestamp: {e}")
+                return (_safe_float(df_filled.loc[min_idx, 'lat']),
+                        _safe_float(df_filled.loc[min_idx, 'lon']))
+
+            # Fallback: nearest regardless of tolerance
+            lat = _safe_float(df_filled.loc[min_idx, 'lat'])
+            lon = _safe_float(df_filled.loc[min_idx, 'lon'])
+            if lat != 0.0 or lon != 0.0:
+                return (lat, lon)
+
+            # Last resort: median
+            return (_safe_float(df_filled['lat'].median()),
+                    _safe_float(df_filled['lon'].median()))
+
+        except Exception:
             return (0.0, 0.0)

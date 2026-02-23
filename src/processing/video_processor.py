@@ -55,6 +55,7 @@ class VideoProcessor:
         """
         Extract frames from video as a generator (memory efficient).
         Uses cap.grab() for efficient frame skipping.
+        Tolerates individual corrupt frames without aborting the whole video.
         
         Args:
             video_path: Path to video file
@@ -74,9 +75,14 @@ class VideoProcessor:
             video_fps = cap.get(cv2.CAP_PROP_FPS)
             total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
             
-            if video_fps == 0:
-                logger.warning(f"Could not read FPS for {video_path}")
-                return
+            # Fallback: if FPS is 0 or unreasonable, try to read first frame and estimate
+            if video_fps <= 0 or video_fps > 240:
+                logger.warning(f"Unreliable FPS ({video_fps}) for {Path(video_path).name}, defaulting to 30")
+                video_fps = 30.0
+            
+            if total_frames <= 0:
+                logger.warning(f"Cannot determine frame count for {Path(video_path).name}, reading until EOF")
+                total_frames = int(1e8)  # Read until natural EOF
             
             # Calculate frame interval (extract every Nth frame)
             frame_interval = max(1, round(video_fps / fps))
@@ -84,27 +90,52 @@ class VideoProcessor:
             duration = total_frames / video_fps if video_fps > 0 else 0
             
             logger.info(f"Video: {Path(video_path).name} - {total_frames} frames, "
-                       f"{video_fps:.2f} FPS, {duration:.2f}s, extracting every {frame_interval} frames")
+                       f"{video_fps:.2f} FPS, {duration:.1f}s, interval={frame_interval}")
             
             frame_number = 0
             extracted_count = 0
+            consecutive_failures = 0
+            max_consecutive_failures = 30  # Bail after 30 consecutive bad frames
             
             while frame_number < total_frames:
                 if frame_number % frame_interval == 0:
-                    # We need this frame - decode it
-                    ret, frame = cap.read()
-                    if not ret:
-                        break
-                    yield (frame_number, frame)
-                    extracted_count += 1
+                    try:
+                        ret, frame = cap.read()
+                        if not ret or frame is None:
+                            consecutive_failures += 1
+                            if consecutive_failures >= max_consecutive_failures:
+                                logger.warning(f"{max_consecutive_failures} consecutive bad frames — stopping")
+                                break
+                            frame_number += 1
+                            continue
+                        # Validate frame is not empty/zero
+                        if frame.size == 0 or frame.shape[0] == 0 or frame.shape[1] == 0:
+                            frame_number += 1
+                            consecutive_failures += 1
+                            continue
+                        consecutive_failures = 0
+                        yield (frame_number, frame)
+                        extracted_count += 1
+                    except cv2.error:
+                        # Corrupt frame — skip but keep going
+                        consecutive_failures += 1
+                        frame_number += 1
+                        continue
                 else:
-                    # Skip this frame - grab without decoding is faster
                     if not cap.grab():
-                        break
+                        consecutive_failures += 1
+                        if consecutive_failures >= max_consecutive_failures:
+                            break
+                        frame_number += 1
+                        continue
+                    consecutive_failures = 0
                 
                 frame_number += 1
             
-            logger.info(f"Extracted {extracted_count} frames from {total_frames} total frames")
+            if extracted_count > 0:
+                logger.info(f"Extracted {extracted_count} frames from {Path(video_path).name}")
+            else:
+                logger.warning(f"Zero frames extracted from {Path(video_path).name}")
             
         except Exception as e:
             logger.error(f"Error extracting frames from {video_path}: {e}")
@@ -198,6 +229,13 @@ class VideoProcessor:
                 metadata['fps'] = cap.get(cv2.CAP_PROP_FPS)
                 metadata['width'] = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
                 metadata['height'] = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+                
+                # Fallback: if header didn't give dimensions, read first frame
+                if metadata['width'] == 0 or metadata['height'] == 0:
+                    ret, frame = cap.read()
+                    if ret and frame is not None and frame.size > 0:
+                        metadata['height'], metadata['width'] = frame.shape[:2]
+                        logger.debug(f"Got dimensions from first frame: {metadata['width']}x{metadata['height']}")
                 metadata['duration'] = metadata['total_frames'] / metadata['fps'] \
                     if metadata['fps'] > 0 else 0
                 

@@ -25,25 +25,41 @@ logger = get_logger(__name__)
 def sanitize_for_dynamodb(obj: Any) -> Any:
     """
     Recursively sanitize data for DynamoDB.
-    Replaces NaN and Infinity with 0.0 since DynamoDB doesn't support them.
-    Also converts numpy types to Python native types.
+    - Replaces NaN and Infinity with 0.0
+    - Converts numpy types to Python native types
+    - Replaces empty strings in values with placeholder (DynamoDB rejects empty string attrs)
+    - Removes None values from dicts (DynamoDB doesn't accept None for non-key attrs)
     """
     # Handle numpy scalar types first
     if isinstance(obj, (np.floating, np.integer)):
         obj = float(obj)
-    
+
     if isinstance(obj, float):
         if math.isnan(obj) or math.isinf(obj):
             return 0.0
         return obj
+    elif isinstance(obj, np.bool_):
+        return bool(obj)
     elif isinstance(obj, np.ndarray):
         return [sanitize_for_dynamodb(item) for item in obj.tolist()]
     elif isinstance(obj, dict):
-        return {k: sanitize_for_dynamodb(v) for k, v in obj.items()}
+        sanitized = {}
+        for k, v in obj.items():
+            sv = sanitize_for_dynamodb(v)
+            # DynamoDB doesn't accept None as attribute values — skip them
+            if sv is None:
+                continue
+            # DynamoDB doesn't accept empty strings as attribute values
+            if isinstance(sv, str) and sv == '':
+                sv = '-'
+            sanitized[k] = sv
+        return sanitized
     elif isinstance(obj, list):
         return [sanitize_for_dynamodb(item) for item in obj]
     elif isinstance(obj, tuple):
         return tuple(sanitize_for_dynamodb(item) for item in obj)
+    elif isinstance(obj, str) and obj == '':
+        return '-'
     return obj
 
 

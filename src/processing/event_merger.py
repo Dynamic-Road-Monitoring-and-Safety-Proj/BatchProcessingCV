@@ -62,7 +62,12 @@ class EventMerger:
     def extract_video_timestamp(self, video_filename: str) -> Optional[datetime]:
         """
         Extract timestamp from video filename.
-        Expected format: YYYY-MM-DD_HH-MM-SS.mp4 (or with _annotated suffix)
+        Handles multiple formats:
+          - YYYY-MM-DD_HH-MM-SS.mp4
+          - YYYY-MM-DD_HH-MM-SS_annotated.mp4
+          - YYYY_MM_DD_HH_MM_SS.mp4
+          - YYYYMMDD_HHMMSS.mp4
+          - DD-MM-YYYY_HH-MM-SS.mp4
         
         Args:
             video_filename: Name of video file
@@ -70,39 +75,54 @@ class EventMerger:
         Returns:
             datetime object or None if parsing fails
         """
+        import re
         try:
-            # Extract the date and time part (remove extension)
-            name_without_ext = Path(video_filename).stem
+            name = Path(video_filename).stem
+            # Strip _annotated suffixes
+            while '_annotated' in name:
+                name = name.replace('_annotated', '')
             
-            # Strip any _annotated suffixes (handle multiple)
-            while '_annotated' in name_without_ext:
-                name_without_ext = name_without_ext.replace('_annotated', '')
+            # Pattern 1: YYYY-MM-DD_HH-MM-SS
+            m = re.match(r'(\d{4})-(\d{2})-(\d{2})_(\d{2})-(\d{2})-(\d{2})', name)
+            if m:
+                return datetime(*map(int, m.groups()))
             
-            # Format: YYYY-MM-DD_HH-MM-SS
-            parts = name_without_ext.split('_')
-            if len(parts) < 2:
-                logger.error(f"Invalid filename format: {video_filename}")
-                return None
+            # Pattern 2: YYYY_MM_DD_HH_MM_SS  (all underscores)
+            m = re.match(r'(\d{4})_(\d{2})_(\d{2})_(\d{2})_(\d{2})_(\d{2})', name)
+            if m:
+                return datetime(*map(int, m.groups()))
             
-            date_str = parts[0]
-            time_str = parts[1]
+            # Pattern 3: YYYYMMDD_HHMMSS
+            m = re.match(r'(\d{4})(\d{2})(\d{2})_(\d{2})(\d{2})(\d{2})', name)
+            if m:
+                return datetime(*map(int, m.groups()))
             
-            # Parse date
-            year, month, day = map(int, date_str.split('-'))
+            # Pattern 4: DD-MM-YYYY_HH-MM-SS  (Indian date format)
+            m = re.match(r'(\d{2})-(\d{2})-(\d{4})_(\d{2})-(\d{2})-(\d{2})', name)
+            if m:
+                d, mo, y, h, mi, s = map(int, m.groups())
+                return datetime(y, mo, d, h, mi, s)
             
-            # Parse time
-            hour, minute, second = map(int, time_str.split('-'))
+            # Pattern 5: Just try pandas general parsing as last resort
+            # Extract first 19 chars that look like a date-time
+            m = re.search(r'(\d{4}[\-_]\d{2}[\-_]\d{2}[\-_T]\d{2}[\-_:]\d{2}[\-_:]\d{2})', name)
+            if m:
+                clean = m.group(1).replace('_', '-').replace('T', '-')
+                parts = list(map(int, re.split(r'[\-:]', clean)))
+                if len(parts) == 6:
+                    return datetime(*parts)
             
-            return datetime(year, month, day, hour, minute, second)
+            logger.warning(f"Could not parse timestamp from filename: {video_filename}")
+            return None
             
         except Exception as e:
-            logger.error(f"Failed to parse video timestamp from {video_filename}: {e}")
+            logger.warning(f"Failed to parse video timestamp from {video_filename}: {e}")
             return None
     
     def parse_csv_time(self, time_str: str, base_date: datetime) -> Optional[datetime]:
         """
         Parse time string from CSV and combine with base date.
-        Expected format: HH:MM:SS.mmm
+        Handles formats: HH:MM:SS.mmm, HH:MM:SS, HH-MM-SS, epoch seconds
         
         Args:
             time_str: Time string from CSV
@@ -112,36 +132,50 @@ class EventMerger:
             datetime object or None if parsing fails
         """
         try:
+            time_str = str(time_str).strip()
+            
+            # Try epoch-seconds check (if it's a large number)
+            try:
+                val = float(time_str)
+                if val > 1e9:  # Looks like epoch seconds
+                    return datetime.fromtimestamp(val)
+            except (ValueError, TypeError, OSError):
+                pass
+            
+            # Normalise separators
+            time_clean = time_str.replace('-', ':')
+            
             # Split time and milliseconds
-            time_parts = time_str.split('.')
+            time_parts = time_clean.split('.')
             time_component = time_parts[0]
-            milliseconds = int(time_parts[1]) if len(time_parts) > 1 else 0
+            milliseconds = 0
+            if len(time_parts) > 1:
+                ms_str = time_parts[1][:3].ljust(3, '0')  # Pad to 3 digits
+                try:
+                    milliseconds = int(ms_str)
+                except ValueError:
+                    milliseconds = 0
             
             # Parse HH:MM:SS
-            hour, minute, second = map(int, time_component.split(':'))
+            hms_parts = time_component.split(':')
+            if len(hms_parts) < 3:
+                return None
+            hour, minute, second = int(hms_parts[0]), int(hms_parts[1]), int(hms_parts[2])
             
-            # Combine with base date
             dt = datetime(
-                base_date.year,
-                base_date.month,
-                base_date.day,
-                hour,
-                minute,
-                second
+                base_date.year, base_date.month, base_date.day,
+                hour, minute, second,
             )
-            
-            # Add milliseconds
             dt += timedelta(milliseconds=milliseconds)
-            
             return dt
             
-        except Exception as e:
-            logger.error(f"Failed to parse CSV time {time_str}: {e}")
+        except Exception:
             return None
     
     def _parse_timestamps_vectorized(self, df: pd.DataFrame, base_date: datetime) -> pd.Series:
         """
-        Vectorized timestamp parsing - much faster than row-by-row apply.
+        Vectorized timestamp parsing — much faster than row-by-row apply.
+        Handles HH:MM:SS.mmm as well as HH-MM-SS and other minor variations.
         
         Args:
             df: DataFrame with 'Time' column
@@ -151,64 +185,69 @@ class EventMerger:
             Series of datetime objects
         """
         try:
-            # Extract time components using vectorized string operations
-            time_col = df['Time'].astype(str)
+            time_col = df['Time'].astype(str).str.strip()
+            # Normalise hyphens to colons
+            time_col = time_col.str.replace('-', ':', regex=False)
             
             # Split on '.' to separate time and milliseconds
             time_parts = time_col.str.split('.', expand=True)
             time_main = time_parts[0]
-            milliseconds = time_parts[1].fillna('0').astype(int) if time_parts.shape[1] > 1 else pd.Series(0, index=df.index)
+            milliseconds = pd.Series(0, index=df.index, dtype='int64')
+            if time_parts.shape[1] > 1:
+                # Pad millisecond portion to 3 digits
+                ms_raw = time_parts[1].fillna('0').str[:3].str.ljust(3, '0')
+                milliseconds = pd.to_numeric(ms_raw, errors='coerce').fillna(0).astype('int64')
             
             # Split HH:MM:SS
-            hms = time_main.str.split(':', expand=True).astype(int)
-            hours = hms[0]
-            minutes = hms[1]
-            seconds = hms[2]
+            hms = time_main.str.split(':', expand=True)
+            if hms.shape[1] < 3:
+                # Can't parse — fall back
+                raise ValueError(f"Time column has <3 components after split")
             
-            # Create timedeltas for time components
+            hours = pd.to_numeric(hms[0], errors='coerce').fillna(0).astype('int64')
+            minutes = pd.to_numeric(hms[1], errors='coerce').fillna(0).astype('int64')
+            seconds = pd.to_numeric(hms[2], errors='coerce').fillna(0).astype('int64')
+            
             time_deltas = pd.to_timedelta(hours, unit='h') + \
                           pd.to_timedelta(minutes, unit='m') + \
                           pd.to_timedelta(seconds, unit='s') + \
                           pd.to_timedelta(milliseconds, unit='ms')
             
-            # Combine with base date
             base_datetime = pd.Timestamp(base_date)
             timestamps = base_datetime + time_deltas
             
             return timestamps
             
         except Exception as e:
-            logger.warning(f"Vectorized parsing failed, falling back to row-by-row: {e}")
-            # Fallback to row-by-row parsing
+            logger.warning(f"Vectorized parsing failed ({e}), falling back to row-by-row")
             return df['Time'].apply(lambda x: self.parse_csv_time(x, base_date))
     
     def _transform_new_csv_format(self, df: pd.DataFrame, base_date: datetime) -> pd.DataFrame:
         """
-        Transform new CSV format (SensorType rows) to expected format (gyroscope_x/y/z, accelerometer_x/y/z columns).
-        
-        Args:
-            df: DataFrame with new format (Time, SensorType, Value1, Value2, Value3, ...)
-            base_date: Base date for timestamp parsing
-            
-        Returns:
-            Transformed DataFrame with proper columns
+        Transform new CSV format (SensorType rows) to expected format.
+        Robust: handles missing Pothole column, column name variations, numeric coercion.
         """
         logger.info(f"Transforming new CSV format with {len(df)} rows")
         
         # Detect sensor type column name
         sensor_type_col = None
-        if 'SensorType' in df.columns:
-            sensor_type_col = 'SensorType'
-        elif 'SensorTyp' in df.columns:
-            sensor_type_col = 'SensorTyp'
+        for candidate in ('SensorType', 'SensorTyp', 'sensortype', 'sensor_type'):
+            if candidate in df.columns:
+                sensor_type_col = candidate
+                break
+        if sensor_type_col is None:
+            lower_map = {c.lower(): c for c in df.columns}
+            for key in ('sensortype', 'sensortyp'):
+                if key in lower_map:
+                    sensor_type_col = lower_map[key]
+                    break
         
         if sensor_type_col is None:
             logger.warning("No SensorType column found, returning as-is")
             return df
         
-        # Create separate dataframes for accelerometer and gyroscope
-        accel_mask = df[sensor_type_col].str.startswith('Accelero', na=False)
-        gyro_mask = df[sensor_type_col].str.startswith('Gyro', na=False)
+        accel_mask = df[sensor_type_col].astype(str).str.lower().str.startswith('accelero')
+        gyro_mask = df[sensor_type_col].astype(str).str.lower().str.startswith('gyro')
         
         accel_df = df[accel_mask].copy()
         gyro_df = df[gyro_mask].copy()
@@ -217,58 +256,67 @@ class EventMerger:
         
         # Rename columns for accelerometer data
         accel_df = accel_df.rename(columns={
-            'Value1': 'accelerometer_x',
-            'Value2': 'accelerometer_y', 
-            'Value3': 'accelerometer_z',
-            'Latitude': 'lat',
-            'Longitude': 'lon',
-            'Speed': 'velocity'
+            'Value1': 'accelerometer_x', 'Value2': 'accelerometer_y', 'Value3': 'accelerometer_z',
+            'Latitude': 'lat', 'Longitude': 'lon', 'Speed': 'velocity',
         })
-        
-        # Rename columns for gyroscope data  
         gyro_df = gyro_df.rename(columns={
-            'Value1': 'gyroscope_x',
-            'Value2': 'gyroscope_y',
-            'Value3': 'gyroscope_z'
+            'Value1': 'gyroscope_x', 'Value2': 'gyroscope_y', 'Value3': 'gyroscope_z',
         })
         
-        # Merge on Time to get complete rows
+        # Build merge column lists safely
+        accel_merge_cols = ['Time']
+        for c in ['accelerometer_x', 'accelerometer_y', 'accelerometer_z', 'lat', 'lon', 'velocity']:
+            if c in accel_df.columns:
+                accel_merge_cols.append(c)
+        # Pothole column (optional)
+        for pothole_name in ('Pothole', 'pothole', 'Pothole_flag'):
+            if pothole_name in accel_df.columns:
+                accel_merge_cols.append(pothole_name)
+                break
+        
+        gyro_merge_cols = ['Time']
+        for c in ['gyroscope_x', 'gyroscope_y', 'gyroscope_z']:
+            if c in gyro_df.columns:
+                gyro_merge_cols.append(c)
+        
         merged_df = pd.merge(
-            accel_df[['Time', 'accelerometer_x', 'accelerometer_y', 'accelerometer_z', 'lat', 'lon', 'velocity', 'Pothole']],
-            gyro_df[['Time', 'gyroscope_x', 'gyroscope_y', 'gyroscope_z']],
-            on='Time',
-            how='outer'
+            accel_df[[c for c in accel_merge_cols if c in accel_df.columns]],
+            gyro_df[[c for c in gyro_merge_cols if c in gyro_df.columns]],
+            on='Time', how='outer',
         )
         
-        # Forward fill missing sensor values
-        sensor_cols = ['accelerometer_x', 'accelerometer_y', 'accelerometer_z', 
-                      'gyroscope_x', 'gyroscope_y', 'gyroscope_z']
+        # Interpolate gaps
+        sensor_cols = ['accelerometer_x', 'accelerometer_y', 'accelerometer_z',
+                       'gyroscope_x', 'gyroscope_y', 'gyroscope_z']
         for col in sensor_cols:
             if col in merged_df.columns:
-                merged_df[col] = merged_df[col].ffill().bfill()
+                merged_df[col] = pd.to_numeric(merged_df[col], errors='coerce')
+                merged_df[col] = merged_df[col].interpolate(method='nearest').ffill().bfill()
         
-        # Forward fill location and velocity
         for col in ['lat', 'lon', 'velocity']:
             if col in merged_df.columns:
-                merged_df[col] = merged_df[col].ffill().bfill()
+                merged_df[col] = pd.to_numeric(merged_df[col], errors='coerce')
+                merged_df[col] = merged_df[col].interpolate(method='linear').ffill().bfill()
         
-        # Rename Pothole to Pothole_flag
-        if 'Pothole' in merged_df.columns:
-            merged_df['Pothole_flag'] = merged_df['Pothole'].fillna(0)
+        # Pothole flag — handle gracefully if missing
+        pot_col = None
+        for name in ('Pothole', 'pothole', 'Pothole_flag'):
+            if name in merged_df.columns:
+                pot_col = name
+                break
+        if pot_col:
+            merged_df['Pothole_flag'] = pd.to_numeric(merged_df[pot_col], errors='coerce').fillna(0)
+        else:
+            merged_df['Pothole_flag'] = 0
         
-        # Parse timestamps with date context
+        # Parse timestamps
         merged_df['timestamp'] = self._parse_timestamps_vectorized(merged_df, base_date)
         merged_df = merged_df.dropna(subset=['timestamp'])
         merged_df = merged_df.sort_values('timestamp').reset_index(drop=True)
-        
-        # Convert timestamp to numeric for fast comparisons
         merged_df['timestamp_ns'] = merged_df['timestamp'].astype('int64')
-        
-        # Remove duplicates
         merged_df = merged_df.drop_duplicates(subset=['Time'], keep='first')
         
-        logger.info(f"Transformed to {len(merged_df)} rows with columns: {list(merged_df.columns)}")
-        
+        logger.info(f"Transformed to {len(merged_df)} rows")
         return merged_df
     
     def load_csv_optimized(self, csv_path: str, base_date: datetime) -> Optional[pd.DataFrame]:

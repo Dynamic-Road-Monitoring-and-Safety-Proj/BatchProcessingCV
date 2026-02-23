@@ -205,10 +205,21 @@ class BatchProcessor:
             # Aggregate metrics across frames
             aggregated_metrics = self._aggregate_metrics(vehicle_frame_results)
             
-            # Get location from CSV data
+            # --- Per-video GPS: extract location closest to this video's timestamp ---
             location = csv_data.get('location', {})
             lat = location.get('lat', 0.0)
             lon = location.get('lon', 0.0)
+            
+            # Try to get more precise GPS from CSV using video timestamp
+            video_timestamp = self.event_merger.extract_video_timestamp(video_name)
+            if video_timestamp is not None:
+                csv_df = self.sensor_analyzer.load_csv(csv_path)
+                if csv_df is not None and not csv_df.empty:
+                    per_video_lat, per_video_lon = self.sensor_analyzer.get_location_at_timestamp(
+                        csv_df, video_timestamp, tolerance_seconds=30.0
+                    )
+                    if per_video_lat != 0.0 or per_video_lon != 0.0:
+                        lat, lon = per_video_lat, per_video_lon
             
             # Convert to H3 hex
             hex_id = self.location_utils.lat_lon_to_h3(lat, lon)
@@ -264,7 +275,7 @@ class BatchProcessor:
                     # Clean up local annotated file
                     try:
                         os.remove(result_path)
-                    except:
+                    except OSError:
                         pass
                 else:
                     logger.warning(f"Failed to create annotated video for {video_name}")
@@ -387,12 +398,11 @@ class BatchProcessor:
             # Download CSV
             self.s3.download_file(csv_key, csv_local_path)
             
-            # Analyze sensor data
+            # Analyze sensor data — now always returns a dict (never None)
             csv_data = self.sensor_analyzer.analyze_sensor_data(csv_local_path)
-            if not csv_data:
-                logger.error(f"Failed to analyze CSV data for device {device_id}")
-                stats['failed'] = len(unprocessed_videos)
-                return stats
+            csv_data_quality = csv_data.get('data_quality', 'none')
+            if csv_data_quality == 'none':
+                logger.warning(f"CSV data quality is 'none' for device {device_id} — processing with safe defaults")
             
             # Process each video
             all_events = []
@@ -444,7 +454,10 @@ class BatchProcessor:
                     logger.warning(f"Video {video_name} failed: {reason}")
                 
                 # Clean up video file
-                self.storage.delete_file(video_local_path)
+                try:
+                    self.storage.delete_file(video_local_path)
+                except Exception:
+                    pass  # Best-effort cleanup
             
             # Write combined JSON output
             if all_events:
@@ -496,9 +509,8 @@ class BatchProcessor:
             lat = location_data.get('lat', 0.0)
             lon = location_data.get('lon', 0.0)
             
-            if lat == 0.0 or lon == 0.0:
-                logger.error("Invalid location coordinates")
-                return False
+            if lat == 0.0 and lon == 0.0:
+                logger.warning("GPS coordinates are (0,0) — will attempt upload with zero location")
             
             # Get city and state for table naming
             city_name = self.proc_config.default_city
