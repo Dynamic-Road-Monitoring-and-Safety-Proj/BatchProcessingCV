@@ -49,6 +49,7 @@ from src.processing.video_processor import VideoProcessor
 from src.processing.event_merger import EventMerger
 from src.processing.metrics_calculator import MetricsCalculator
 from src.models.detection_model import DetectionModel
+from src.processing.video_annotator import VideoAnnotator
 
 try:
     from src.processing.location_utils import LocationUtils
@@ -205,6 +206,7 @@ def run_pipeline(
     dry_run: bool = False,
     fresh_db: bool = False,
     no_map: bool = False,
+    no_annotate: bool = False,
 ):
     if not date_str:
         date_str = datetime.now().strftime("%d-%m-%Y")
@@ -225,6 +227,7 @@ def run_pipeline(
     log.info(f"Log        : {log_path}")
     log.info(f"Summary    : {summary_path}")
     log.info(f"Mode       : {'DRY RUN' if dry_run else 'FULL INFERENCE'}")
+    log.info(f"Annotated  : {'disabled (--no-annotate)' if no_annotate else 'enabled → <video>_annotated.mp4'}")
 
     # ── Config ──────────────────────────────────────────────────────
     config = ProcessingConfig.from_environment()
@@ -241,6 +244,7 @@ def run_pipeline(
     event_merger = EventMerger(event_window_seconds=2.5)
     metrics_calculator = MetricsCalculator(config)
     detection_model = None
+    video_annotator = None
 
     loc_utils = None
     if H3_AVAILABLE:
@@ -282,6 +286,19 @@ def run_pipeline(
                 log.info("       Inference     : CPU  (no CUDA)")
         except Exception:
             pass
+
+        # VideoAnnotator for drawing bounding boxes on output video
+        annotator_settings = {
+            "draw_vehicle_boxes": True,
+            "draw_damage_boxes": True,
+            "vehicle_box_color": [0, 255, 0],
+            "damage_box_color": [0, 0, 255],
+            "box_thickness": 2,
+            "show_labels": True,
+            "show_confidence": True,
+            "font_scale": 0.5,
+        }
+        video_annotator = None if no_annotate else VideoAnnotator(annotator_settings)
     else:
         log.info("\n[2/6] Skipping YOLO load (dry-run mode)")
 
@@ -358,7 +375,9 @@ def run_pipeline(
             result = _process_one_video(
                 vpath, vname, csv_metrics, csv_df,
                 config, detection_model, video_processor,
-                event_merger, loc_utils, sensor_analyzer, log
+                event_merger, loc_utils, sensor_analyzer, log,
+                annotator=video_annotator,
+                save_annotated=(not no_annotate),
             )
         except Exception as exc:
             log.error(f"         FAILED — {exc}")
@@ -399,6 +418,11 @@ def run_pipeline(
         log.info(f"         Events merged  : {len(result.get('pothole_events', []))}")
         log.info(f"         Hex (damage)   : {loc.get('hex_id_damage', 'n/a')}")
         log.info(f"         Hex (congst.)  : {loc.get('hex_id_congestion', 'n/a')}")
+        ann_path = result.get("annotated_video_path", "")
+        if ann_path:
+            log.info(f"         Annotated      : {ann_path}")
+        else:
+            log.info(f"         Annotated      : skipped (no detections or --no-annotate)")
         log.info(f"         Elapsed        : {elapsed:.1f}s")
 
         all_results.append(result)
@@ -515,6 +539,8 @@ def _process_one_video(
     loc_utils,
     sensor_analyzer: SensorAnalyzer,
     log: logging.Logger,
+    annotator: Optional["VideoAnnotator"] = None,
+    save_annotated: bool = True,
 ) -> Optional[Dict[str, Any]]:
     detection_model.reset_trackers()
 
@@ -548,6 +574,7 @@ def _process_one_video(
     # Inference loop
     vehicle_frame_results = []
     pothole_frame_results = []
+    all_frames = []  # retained for annotated video output
     batch_size = getattr(config, "batch_size", 8)
     total_frames = 0
 
@@ -563,6 +590,8 @@ def _process_one_video(
                 "vehicle_detections": vdet,
                 "damage_detections": ddet,
             })
+            if save_annotated and annotator:
+                all_frames.append((fn, _frame))
             # Trigger on any damage (potholes OR cracks OR bad_road)
             if any(ddet.get(k, 0) > 0 for k in ("potholes", "road_cracks", "bad_road")):
                 pothole_frame_results.append({
@@ -575,6 +604,21 @@ def _process_one_video(
     if total_frames == 0:
         log.warning("         Zero frames extracted — skipping")
         return None
+
+    # Write annotated video (bounding boxes drawn on sampled frames)
+    annotated_path = ""
+    if save_annotated and annotator and all_frames:
+        ann_out = vpath.parent / (vpath.stem + "_annotated.mp4")
+        try:
+            annotated_path = annotator.create_annotated_video(
+                frames=all_frames,
+                frame_results=vehicle_frame_results,
+                output_path=str(ann_out),
+                fps=4.0,
+            ) or ""
+        except Exception as e:
+            log.debug(f"         Annotator: {e}")
+    del all_frames  # free frame memory
 
     # Aggregated metrics
     agg = _aggregate_metrics(vehicle_frame_results)
@@ -610,6 +654,7 @@ def _process_one_video(
     return {
         "video_name": vname,
         "video_path": str(vpath),
+        "annotated_video_path": annotated_path,
         "location": {"lat": lat, "lon": lon, "hex_id_damage": hex_damage, "hex_id_congestion": hex_cong},
         "video_metadata": {
             "total_frames": total_frames,
@@ -1063,9 +1108,10 @@ Examples:
     p.add_argument("--db",        default="local_results.db",   help="SQLite path")
     p.add_argument("--map",       default="results_map.html",   help="HTML map path")
     p.add_argument("--summary",   default="results_summary.json", help="JSON summary path")
-    p.add_argument("--dry-run",   action="store_true", help="Check CSV + videos only, skip YOLO")
-    p.add_argument("--fresh-db",  action="store_true", help="Delete existing DB first")
-    p.add_argument("--no-map",    action="store_true", help="Skip map generation")
+    p.add_argument("--dry-run",      action="store_true", help="Check CSV + videos only, skip YOLO")
+    p.add_argument("--fresh-db",     action="store_true", help="Delete existing DB first")
+    p.add_argument("--no-map",       action="store_true", help="Skip map generation")
+    p.add_argument("--no-annotate",  action="store_true", help="Skip saving annotated output videos")
     args = p.parse_args()
 
     if not Path(args.video_dir).is_dir():
@@ -1089,6 +1135,7 @@ Examples:
         dry_run=args.dry_run,
         fresh_db=args.fresh_db,
         no_map=args.no_map,
+        no_annotate=args.no_annotate,
     )
 
 
