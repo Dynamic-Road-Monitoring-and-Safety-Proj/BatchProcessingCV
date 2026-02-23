@@ -675,9 +675,8 @@ def _process_one_video(
 def _aggregate_metrics(frame_results: List[Dict]) -> Dict[str, Any]:
     """Aggregate per-frame results.
 
-    Damage counts use unique tracker IDs across frames (each physical pothole/crack
-    counted once regardless of how many frames it appears in).  Falls back to the
-    peak-frame count when the tracker IDs are not available.
+    Damage counts = peak (max) visible in any single frame, which avoids
+    double-counting the same pothole appearing across many frames.
     """
     if not frame_results:
         return {}
@@ -687,17 +686,13 @@ def _aggregate_metrics(frame_results: List[Dict]) -> Dict[str, Any]:
     total_vc: Dict[str, int] = {}
     total_coverage: List[float] = []
     damage_areas: List[float] = []
-
-    # Unique object counting via tracker IDs (zero extra compute — tracker already ran)
-    unique_ids: Dict[str, set] = {k: set() for k in _DMG_KEYS}
-    peak_dmg: Dict[str, int]   = {k: 0    for k in _DMG_KEYS}
-    has_track_ids = False
+    peak_dmg: Dict[str, int] = {k: 0 for k in _DMG_KEYS}
 
     for frame in frame_results:
         vdet = frame.get("vehicle_detections", {})
         for k, v in vdet.items():
             if not k.endswith("_coverage") and k != "total_vehicle_count":
-                if isinstance(v, (int, float)) and v == v:  # guard NaN
+                if isinstance(v, (int, float)) and v == v:
                     total_vc[k] = total_vc.get(k, 0) + int(v)
         cov = vdet.get("total_vehicle_coverage")
         if cov is not None and isinstance(cov, (int, float)) and cov == cov:
@@ -706,32 +701,16 @@ def _aggregate_metrics(frame_results: List[Dict]) -> Dict[str, Any]:
         ddet = frame.get("damage_detections", {})
         for k in _DMG_KEYS:
             val = ddet.get(k, 0)
-            frame_val = int(val) if isinstance(val, (int, float)) and val == val else 0
-            peak_dmg[k] = max(peak_dmg[k], frame_val)
+            if isinstance(val, (int, float)) and val == val:
+                peak_dmg[k] = max(peak_dmg[k], int(val))
 
         area = ddet.get("total_damage_area", 0)
         if isinstance(area, (int, float)) and area == area and area > 0:
             damage_areas.append(float(area))
 
-        # Accumulate unique track IDs — O(1) set insert, no extra inference
-        tids = ddet.get("track_ids", {})
-        if tids:
-            has_track_ids = True
-            for k in _DMG_KEYS:
-                for tid in tids.get(k, []):
-                    if tid >= 0:
-                        unique_ids[k].add(tid)
-
-    # Prefer unique-object counts; fall back to peak-frame as conservative proxy
-    unique_dmg = (
-        {k: len(v) for k, v in unique_ids.items()}
-        if has_track_ids
-        else dict(peak_dmg)
-    )
-
     n = len(frame_results)
     total_v = sum(total_vc.values())
-    total_d = sum(unique_dmg.values())
+    total_d = sum(peak_dmg.values())
     avg_dmg_area = sum(damage_areas) / len(damage_areas) if damage_areas else 0.0
     dmg_density = total_d / n if n else 0
     dmg_severity = min(100.0, (avg_dmg_area * 1000) + (dmg_density * 10))
@@ -753,7 +732,7 @@ def _aggregate_metrics(frame_results: List[Dict]) -> Dict[str, Any]:
         "peak_vehicle_count": peak_veh,
         "traffic_density": round(total_v / n, 3) if n else 0,
         "vehicle_coverage_avg": round(sum(total_coverage) / len(total_coverage), 5) if total_coverage else 0,
-        "road_damage_counts": unique_dmg,
+        "road_damage_counts": dict(peak_dmg),
         "total_damage_count": total_d,
         "road_damage_area_avg": round(avg_dmg_area, 6),
         "damage_severity_score": round(dmg_severity, 2),

@@ -764,40 +764,22 @@ class BatchProcessor:
             if 'total_vehicle_coverage' in vehicle_det:
                 total_vehicle_coverage.append(vehicle_det['total_vehicle_coverage'])
         
-        # Aggregate damage metrics — unique object counting via tracker IDs
+        # Aggregate damage metrics — peak (max visible) per frame avoids double-counting
         _DMG_KEYS = ('potholes', 'road_cracks', 'barricades', 'bad_road')
         total_damage_areas = []
-        unique_ids = {k: set() for k in _DMG_KEYS}
-        peak_dmg   = {k: 0    for k in _DMG_KEYS}
-        has_track_ids = False
+        peak_dmg = {k: 0 for k in _DMG_KEYS}
 
         for frame in frame_results:
             damage_det = frame.get('damage_detections', {})
             for key in _DMG_KEYS:
                 peak_dmg[key] = max(peak_dmg[key], damage_det.get(key, 0))
-
             if 'total_damage_area' in damage_det:
                 total_damage_areas.append(damage_det['total_damage_area'])
-
-            tids = damage_det.get('track_ids', {})
-            if tids:
-                has_track_ids = True
-                for key in _DMG_KEYS:
-                    for tid in tids.get(key, []):
-                        if tid >= 0:
-                            unique_ids[key].add(tid)
-
-        # Prefer unique-object counts; fall back to peak-frame as conservative proxy
-        unique_damage = (
-            {k: len(v) for k, v in unique_ids.items()}
-            if has_track_ids
-            else dict(peak_dmg)
-        )
 
         # Calculate averages and additional metrics
         num_frames = len(frame_results)
         total_vehicles = sum(total_vehicle_counts.values())
-        total_damages = sum(unique_damage.values())
+        total_damages = sum(peak_dmg.values())
 
         # Calculate damage severity score (0-100)
         avg_damage_area = sum(total_damage_areas) / len(total_damage_areas) if total_damage_areas else 0
@@ -821,7 +803,7 @@ class BatchProcessor:
             'peak_vehicle_count': peak_vehicle_frame,
             'traffic_density': round(traffic_density, 2),
             'vehicle_coverage_avg': sum(total_vehicle_coverage) / len(total_vehicle_coverage) if total_vehicle_coverage else 0,
-            'road_damage_counts': unique_damage,
+            'road_damage_counts': dict(peak_dmg),
             'total_damage_count': total_damages,
             'road_damage_area_avg': avg_damage_area,
             'damage_severity_score': round(damage_severity_score, 2),
