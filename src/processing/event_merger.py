@@ -213,7 +213,11 @@ class EventMerger:
                           pd.to_timedelta(seconds, unit='s') + \
                           pd.to_timedelta(milliseconds, unit='ms')
             
-            base_datetime = pd.Timestamp(base_date)
+            # Use DATE-ONLY from base_date.  CSV "Time" column already contains
+            # the absolute time-of-day (HH:MM:SS) represented as a timedelta,
+            # so adding it to a base that also carries a time component would
+            # double-count the hours and shift every timestamp ~19 h forward.
+            base_datetime = pd.Timestamp(year=base_date.year, month=base_date.month, day=base_date.day)
             timestamps = base_datetime + time_deltas
             
             return timestamps
@@ -601,7 +605,11 @@ class EventMerger:
             
             metrics = {
                 'detection_count': len(window_detections),
-                'total_potholes_detected': len(all_confidences),
+                # Count unique physical potholes, not per-frame bbox repetitions.
+                # Each detection frame likely sees the SAME pothole; use frame count
+                # as a proxy for unique potholes (1 pothole per trigger event window).
+                'total_potholes_detected': 1 if window_detections else 0,
+                'detection_frame_count': len(window_detections),
                 'avg_confidence': float(np.mean(all_confidences)) if all_confidences else 0.0,
                 'max_confidence': float(np.max(all_confidences)) if all_confidences else 0.0,
                 'min_confidence': float(np.min(all_confidences)) if all_confidences else 0.0,
@@ -639,8 +647,10 @@ class EventMerger:
             confidence_score = detection_metrics.get('avg_confidence', 0.0) * 100
             
             # Sensor activity score based on acceleration magnitude
+            # Subtract gravity (~9.81 m/s²) so a phone at rest scores ~0, not ~98
             accel_magnitude = sensor_metrics.get('accel_magnitude_avg', 0.0)
-            sensor_activity_score = min(accel_magnitude * 10, 100)  # Scale to 0-100
+            accel_above_gravity = max(0.0, accel_magnitude - 9.81)
+            sensor_activity_score = min(accel_above_gravity * 20, 100)  # Scale: 5 m/s² above gravity = 100
             
             validation_score = (confidence_score * 0.6 + sensor_activity_score * 0.4)
             

@@ -129,11 +129,12 @@ class MetricsCalculator:
                 'light': 0.0, 
                 'medium': 0.0, 
                 'heavy': 0.0,
+                'other': 0.0,
                 'detailed': {},
                 'total_count': 0
             }
         
-        counts = {'light': 0, 'medium': 0, 'heavy': 0}
+        counts = {'light': 0, 'medium': 0, 'heavy': 0, 'other': 0}
         detailed_counts = {}
         
         for class_name, count in detections.items():
@@ -154,34 +155,61 @@ class MetricsCalculator:
                         break
                 if classified:
                     break
+            
+            # Catch-all for unclassified vehicles so percentages always sum to 100%
+            if not classified:
+                counts['other'] += count
         
         # Calculate percentages
         composition = {
             'light': round((counts['light'] / total) * 100, 2),
             'medium': round((counts['medium'] / total) * 100, 2),
             'heavy': round((counts['heavy'] / total) * 100, 2),
+            'other': round((counts['other'] / total) * 100, 2),
             'detailed': detailed_counts,
             'total_count': total
         }
         
         return composition
     
-    def calculate_congestion_level(self, velocity: float) -> str:
+    def calculate_congestion_level(
+        self,
+        velocity: float,
+        vehicle_density: float = 0.0
+    ) -> str:
         """
-        Classify congestion level based on velocity.
+        Classify congestion level based on velocity AND vehicle density.
+        A single car moving slowly is not "congestion" — we need density context.
         
         Args:
             velocity: Velocity in km/h
+            vehicle_density: Vehicles per frame (0 = unknown, use velocity-only)
             
         Returns:
             Congestion level: "high", "medium", or "low"
         """
+        # Pure velocity-based classification
         if velocity < self.config.velocity_low_threshold:
-            return "high"
+            vel_level = "high"
         elif velocity < self.config.velocity_medium_threshold:
-            return "medium"
+            vel_level = "medium"
         else:
-            return "low"
+            vel_level = "low"
+        
+        # If we have no density data, fall back to velocity-only
+        if vehicle_density <= 0:
+            return vel_level
+        
+        # With density: a sparse road at low speed is NOT high congestion
+        # density < 1 vehicle/frame → downgrade by one level
+        if vehicle_density < 1.0 and vel_level == "high":
+            return "medium"
+        
+        # density > 5 vehicles/frame → upgrade by one level
+        if vehicle_density > 5.0 and vel_level == "low":
+            return "medium"
+        
+        return vel_level
     
     def aggregate_frame_metrics(
         self,

@@ -6,6 +6,7 @@ import h3
 import sys
 from pathlib import Path as _Path
 from typing import Tuple, Optional, List, Dict
+from functools import lru_cache
 import googlemaps
 from datetime import datetime
 
@@ -31,6 +32,9 @@ class LocationUtils:
         """
         self.config = config
         self.h3_resolution = config.h3_resolution
+        
+        # Cache for reverse geocoding to avoid repeat API calls ($$$)
+        self._geocode_cache: Dict[Tuple[float, float], Optional[str]] = {}
         
         # Initialize Google Maps client if API key is provided
         self.gmaps_client = None
@@ -126,6 +130,8 @@ class LocationUtils:
     def reverse_geocode(self, lat: float, lon: float) -> Optional[str]:
         """
         Get road name from latitude/longitude using Google Maps API.
+        Results are cached by coordinates rounded to 4 decimal places (~11m)
+        to avoid redundant API calls.
         
         Args:
             lat: Latitude
@@ -138,26 +144,34 @@ class LocationUtils:
             logger.warning("Google Maps client not initialized")
             return None
         
+        # Round to 4 decimals (~11m precision) for effective caching
+        cache_key = (round(lat, 4), round(lon, 4))
+        if cache_key in self._geocode_cache:
+            return self._geocode_cache[cache_key]
+        
         try:
             result = self.gmaps_client.reverse_geocode((lat, lon))
             
+            road_name = None
             if result and len(result) > 0:
                 # Look for route/road name in address components
                 for component in result[0].get('address_components', []):
                     if 'route' in component.get('types', []):
                         road_name = component.get('long_name')
                         logger.debug(f"Reverse geocoded: ({lat}, {lon}) -> {road_name}")
-                        return road_name
+                        break
                 
-                # Fallback to formatted address
-                formatted_address = result[0].get('formatted_address')
-                logger.debug(f"Reverse geocoded (fallback): ({lat}, {lon}) -> {formatted_address}")
-                return formatted_address
+                if road_name is None:
+                    # Fallback to formatted address
+                    road_name = result[0].get('formatted_address')
+                    logger.debug(f"Reverse geocoded (fallback): ({lat}, {lon}) -> {road_name}")
             
-            return None
+            self._geocode_cache[cache_key] = road_name
+            return road_name
             
         except googlemaps.exceptions.ApiError as e:
             logger.error(f"Google Maps API error: {e}")
+            self._geocode_cache[cache_key] = None
             return None
         except Exception as e:
             logger.error(f"Error reverse geocoding: {e}")
@@ -208,12 +222,11 @@ class LocationUtils:
             hex1 = self.lat_lon_to_h3(lat1, lon1)
             hex2 = self.lat_lon_to_h3(lat2, lon2)
             
-            # H3 grid distance (approximate)
-            grid_distance = h3.h3_distance(hex1, hex2)
+            # H3 v4 API: grid_distance instead of h3_distance
+            grid_distance = h3.grid_distance(hex1, hex2)
             
-            # Convert to kilometers (approximate for resolution 9)
-            # Each H3 edge at resolution 9 is approximately 0.174 km
-            edge_length_km = h3.edge_length(self.h3_resolution, unit='km')
+            # H3 v4 API: average_hexagon_edge_length instead of edge_length
+            edge_length_km = h3.average_hexagon_edge_length(self.h3_resolution, unit='km')
             distance_km = grid_distance * edge_length_km
             
             return distance_km
@@ -233,7 +246,8 @@ class LocationUtils:
             Area in square kilometers
         """
         try:
-            area_km2 = h3.hex_area(self.h3_resolution, unit='km^2')
+            # H3 v4 API: average_hexagon_area instead of hex_area
+            area_km2 = h3.average_hexagon_area(self.h3_resolution, unit='km^2')
             return area_km2
         except Exception as e:
             logger.error(f"Error getting hex area: {e}")
@@ -250,6 +264,7 @@ class LocationUtils:
             True if valid
         """
         try:
-            return h3.h3_is_valid(hex_id)
-        except:
+            # H3 v4 API: is_valid_cell instead of h3_is_valid
+            return h3.is_valid_cell(hex_id)
+        except Exception:
             return False

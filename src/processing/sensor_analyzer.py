@@ -121,6 +121,14 @@ class SensorAnalyzer:
                 logger.warning(f"No valid timestamps in CSV: {csv_path}")
                 return None
 
+            # --- Compute data quality BEFORE interpolation fills all NaNs ---
+            _sensor_cols = ['accelerometer_x', 'accelerometer_y', 'accelerometer_z',
+                            'gyroscope_x', 'gyroscope_y', 'gyroscope_z', 'velocity']
+            _total_cells = len(df) * len(_sensor_cols)
+            _nan_cells = sum(df[c].isna().sum() for c in _sensor_cols if c in df.columns)
+            _nan_ratio = _nan_cells / _total_cells if _total_cells > 0 else 1.0
+            df.attrs['raw_nan_ratio'] = _nan_ratio
+
             # --- Interpolate sensor gaps ---
             df = self._interpolate_sensor_gaps(df)
 
@@ -365,7 +373,8 @@ class SensorAnalyzer:
                 return 0.0
             acc_magnitude = np.sqrt(ax[:n]**2 + ay[:n]**2 + az[:n]**2)
             deltas = np.diff(acc_magnitude)
-            return _safe_float(np.sqrt(np.sum(deltas**2)) / len(deltas))
+            # True RMS: sqrt(mean(deltas^2)), not sqrt(sum)/len which under-counts for long recordings
+            return _safe_float(np.sqrt(np.mean(deltas**2)))
         except Exception:
             return 0.0
 
@@ -400,9 +409,13 @@ class SensorAnalyzer:
                     dt = 0.1
             else:
                 dt = 0.1
-            velocity_z = np.cumsum(acc_z) * dt
+            # Remove gravity bias: subtract mean (≈9.81 m/s² when phone is upright)
+            # so only road-induced vertical acceleration remains
+            acc_z_debiased = acc_z - np.mean(acc_z)
+            velocity_z = np.cumsum(acc_z_debiased) * dt
             displacement = np.cumsum(velocity_z) * dt
-            return _safe_float(np.abs(displacement[-1]))
+            # Use peak-to-peak displacement rather than endpoint (more robust to drift)
+            return _safe_float(np.max(np.abs(displacement)))
         except Exception:
             return 0.0
 
@@ -423,10 +436,15 @@ class SensorAnalyzer:
     def calculate_ride_comfort_score(self, sensor_metrics: Dict[str, float]) -> float:
         try:
             weights = self.config.ride_comfort_weights
-            roughness_norm = min(sensor_metrics.get('roughness_index', 0) / 10.0, 1.0)
+            # Normalization divisors calibrated to realistic ranges after gravity removal:
+            #  roughness_index (RMS of accel-magnitude deltas): typical 0.1-5.0
+            #  spike_index: already 0-1 ratio
+            #  vertical_displacement (gravity-removed peak): typical 0.001-0.5 m
+            #  jerk_magnitude (mean abs diff of accel magnitude): typical 0.1-3.0
+            roughness_norm = min(sensor_metrics.get('roughness_index', 0) / 5.0, 1.0)
             spike_norm = sensor_metrics.get('spike_index', 0)
-            displacement_norm = min(sensor_metrics.get('vertical_displacement', 0) / 1.0, 1.0)
-            jerk_norm = min(sensor_metrics.get('jerk_magnitude', 0) / 5.0, 1.0)
+            displacement_norm = min(sensor_metrics.get('vertical_displacement', 0) / 0.5, 1.0)
+            jerk_norm = min(sensor_metrics.get('jerk_magnitude', 0) / 3.0, 1.0)
             discomfort = (
                 weights['roughness_index'] * roughness_norm +
                 weights['spike_index'] * spike_norm +
@@ -470,12 +488,8 @@ class SensorAnalyzer:
             return SAFE_DEFAULTS
 
         try:
-            # Determine data quality
-            sensor_columns = ['accelerometer_x', 'accelerometer_y', 'accelerometer_z',
-                              'gyroscope_x', 'gyroscope_y', 'gyroscope_z', 'velocity']
-            total_cells = len(df) * len(sensor_columns)
-            nan_cells = sum(df[c].isna().sum() for c in sensor_columns if c in df.columns)
-            nan_ratio = nan_cells / total_cells if total_cells > 0 else 1.0
+            # Use pre-interpolation NaN ratio stored during load_csv
+            nan_ratio = df.attrs.get('raw_nan_ratio', 0.0)
             data_quality = 'good' if nan_ratio < 0.1 else ('partial' if nan_ratio < 0.5 else 'none')
 
             # Calculate basic statistics (NaN-safe)
@@ -486,6 +500,11 @@ class SensorAnalyzer:
             gyro_y_avg = _safe_float(df['gyroscope_y'].mean())
             gyro_z_avg = _safe_float(df['gyroscope_z'].mean())
             velocity_avg = _safe_float(df['velocity'].mean())
+
+            # Heuristic: if median velocity < 1.5 the CSV likely stores m/s not km/h
+            if velocity_avg > 0 and velocity_avg < 1.5:
+                velocity_avg *= 3.6  # m/s → km/h
+                logger.info(f"Velocity appears to be m/s (avg={velocity_avg/3.6:.2f}), converted to km/h ({velocity_avg:.2f})")
 
             # Derived metrics
             roughness_index = self.calculate_roughness_index(df)

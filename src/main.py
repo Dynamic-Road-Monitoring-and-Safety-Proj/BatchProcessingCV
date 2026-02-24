@@ -436,11 +436,12 @@ class BatchProcessor:
                     event_result.pop('frames', None)
                     all_events.append(event_result)
 
-                    # Upload to DynamoDB first; only mark processed after successful upload
-                    upload_ok = self.upload_to_dynamodb(event_result, date_str)
-                    if upload_ok:
+                    # Upload to DynamoDB first; returns per-video report dict on success
+                    report = self.upload_to_dynamodb(event_result, date_str)
+                    if report:
                         self.db.mark_video_processed(
-                            self.processed_videos_table, device_id, date_str, video_name
+                            self.processed_videos_table, device_id, date_str, video_name,
+                            report_data=report
                         )
                         stats['processed'] += 1
                     else:
@@ -495,17 +496,20 @@ class BatchProcessor:
             stats['failed'] += 1
             return stats
     
-    def upload_to_dynamodb(self, event_result: Dict[str, Any], date_str: str) -> bool:
+    def upload_to_dynamodb(self, event_result: Dict[str, Any], date_str: str) -> Optional[Dict[str, Any]]:
         """
         Upload event result to DynamoDB with city-based tables and hexagon averaging.
         Uses different H3 resolutions: H3-12 (~10m) for congestion, H3-10 (~50m) for damage.
+        
+        Returns a per-video report dict on success (used to enrich road_processed_videos),
+        or None on failure.
         
         Args:
             event_result: Event processing result
             date_str: Date string in dd-mm-yyyy format
             
         Returns:
-            True if successful
+            Dict with per-video report data on success, None on failure
         """
         try:
             logger.info("Uploading metrics to DynamoDB")
@@ -596,9 +600,12 @@ class BatchProcessor:
             timestamp = datetime.fromisoformat(event_result['timestamp'])
             peak_hour_flag = self.proc_config.is_peak_hour(timestamp.hour)
             
-            # Calculate congestion level
+            # Calculate congestion level with both velocity AND vehicle density
             velocity_avg = sensor_data.get('velocity_avg', 0.0)
-            congestion_level = self.metrics_calculator.calculate_congestion_level(velocity_avg)
+            traffic_density = aggregated.get('traffic_density', 0.0)
+            congestion_level = self.metrics_calculator.calculate_congestion_level(
+                velocity_avg, vehicle_density=traffic_density
+            )
             
             # Get vehicle composition with detailed breakdown
             total_detections = aggregated.get('total_detections', {})
@@ -642,15 +649,59 @@ class BatchProcessor:
             logger.info(f"[OK] Congestion metrics uploaded to {congestion_table}")
             
             logger.info(f"[OK] Successfully uploaded all metrics for {city_name} (damage hex: {hex_id_damage}, congestion hex: {hex_id_congestion})")
-            return True
+            
+            # ── Build per-video report for road_processed_videos ────────
+            pothole_count = aggregated.get('road_damage_counts', {}).get('potholes', 0)
+            crack_count = aggregated.get('road_damage_counts', {}).get('road_cracks', 0)
+            roughness = sensor_data.get('derived_metrics', {}).get('roughness_index', 0)
+            comfort = sensor_data.get('derived_metrics', {}).get('ride_comfort_score', 50)
+            pothole_events_count = len(event_result.get('pothole_events', []))
+            
+            # Road condition: "good" if no potholes + calm sensor, else "moderate" / "bad"
+            if damage_severity >= 50 or pothole_count >= 3:
+                road_condition = 'bad'
+            elif damage_severity >= 20 or pothole_count >= 1 or comfort < 40:
+                road_condition = 'moderate'
+            else:
+                road_condition = 'good'
+            
+            report = {
+                'lat': lat,
+                'lon': lon,
+                'hex_id_damage': hex_id_damage,
+                'hex_id_congestion': hex_id_congestion,
+                'road_condition': road_condition,
+                'damage_severity_score': round(damage_severity, 2),
+                'total_potholes': pothole_count,
+                'total_cracks': crack_count,
+                'pothole_events_count': pothole_events_count,
+                'road_damage_area_avg': round(aggregated.get('road_damage_area_avg', 0), 6),
+                'damage_frequency': round(aggregated.get('damage_frequency', 0), 2),
+                'prophet_classification': prophet_class,
+                'velocity_avg': round(velocity_avg, 2),
+                'vehicle_count_avg': round(aggregated.get('total_vehicle_count_avg', 0), 3),
+                'total_vehicle_count': aggregated.get('total_vehicle_count', 0),
+                'peak_vehicle_count': aggregated.get('peak_vehicle_count', 0),
+                'congestion_level': congestion_level,
+                'roughness_index': round(roughness, 6) if roughness else 0,
+                'ride_comfort_score': round(comfort, 2) if comfort else 50,
+                'spike_index': round(sensor_data.get('derived_metrics', {}).get('spike_index', 0), 6),
+                'video_url': video_url,
+                'city': city_name,
+                'state': state_name or '',
+                'frames_processed': aggregated.get('frames_processed', 0),
+                'duration_seconds': event_result.get('video_metadata', {}).get('duration_seconds', 0),
+            }
+            
+            return report
             
         except KeyError as e:
             logger.error(f"[ERROR] Missing required field: {e}")
             logger.error(f"Event keys: {list(event_result.keys())}")
-            return False
+            return None
         except Exception as e:
             logger.error(f"[ERROR] DynamoDB upload failed: {e}", exc_info=True)
-            return False
+            return None
     
     def process_date(self, date_str: str) -> Dict[str, int]:
         """
@@ -792,9 +843,12 @@ class BatchProcessor:
         total_damages = sum(peak_dmg.values())
 
         # Calculate damage severity score (0-100)
+        # Balanced formula: 60% damage area + 40% damage density
         avg_damage_area = sum(total_damage_areas) / len(total_damage_areas) if total_damage_areas else 0
         damage_density = total_damages / num_frames if num_frames > 0 else 0
-        damage_severity_score = min(100, (avg_damage_area * 1000) + (damage_density * 10))
+        # avg_damage_area is a percentage (0-100) of frame covered by damage
+        # damage_density is damage detections per frame (typically 0-10)
+        damage_severity_score = min(100, (avg_damage_area * 0.6) + (damage_density * 10 * 0.4))
 
         # Traffic density (vehicles per frame)
         traffic_density = total_vehicles / num_frames if num_frames > 0 else 0
