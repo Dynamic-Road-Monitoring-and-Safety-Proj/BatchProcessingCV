@@ -4,6 +4,7 @@ DynamoDB manager for CRUD operations.
 
 import math
 import sys
+from decimal import Decimal, InvalidOperation
 import numpy as np
 from pathlib import Path as _Path
 from typing import Dict, Any, Optional
@@ -34,10 +35,15 @@ def sanitize_for_dynamodb(obj: Any) -> Any:
     if isinstance(obj, (np.floating, np.integer)):
         obj = float(obj)
 
+    if isinstance(obj, Decimal):
+        return obj  # already safe for DynamoDB
     if isinstance(obj, float):
         if math.isnan(obj) or math.isinf(obj):
-            return 0.0
-        return obj
+            return Decimal('0')
+        try:
+            return Decimal(str(obj))
+        except InvalidOperation:
+            return Decimal('0')
     elif isinstance(obj, np.bool_):
         return bool(obj)
     elif isinstance(obj, np.ndarray):
