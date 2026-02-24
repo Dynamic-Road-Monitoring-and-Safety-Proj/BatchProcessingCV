@@ -121,6 +121,21 @@ class MetricsAggregator:
         new_damage = new_data.get('road_damage_area_avg', 0.0)
         aggregated_damage = self.weighted_average(existing_damage, new_damage)
         
+        # Aggregate damage severity score
+        existing_severity = existing_item.get('damage_severity_score', 0.0)
+        new_severity = new_data.get('damage_severity_score', 0.0)
+        aggregated_severity = self.weighted_average(existing_severity, new_severity)
+        
+        # Aggregate damage frequency
+        existing_frequency = existing_item.get('damage_frequency', 0.0)
+        new_frequency = new_data.get('damage_frequency', 0.0)
+        aggregated_frequency = self.weighted_average(existing_frequency, new_frequency)
+        
+        # Accumulate pothole and crack counts (sum, not average)
+        total_potholes = existing_item.get('total_potholes', 0) + new_data.get('total_potholes', 0)
+        total_cracks = existing_item.get('total_cracks', 0) + new_data.get('total_cracks', 0)
+        pothole_events_count = existing_item.get('pothole_events_count', 0) + new_data.get('pothole_events_count', 0)
+        
         # Update videos list (keep last N)
         existing_videos = existing_item.get('last_5_videos', [])
         new_videos = new_data.get('videos', [])
@@ -135,6 +150,11 @@ class MetricsAggregator:
             'sensor_metrics': aggregated_sensor,
             'derived_metrics': aggregated_derived,
             'road_damage_area_avg': aggregated_damage,
+            'damage_severity_score': aggregated_severity,
+            'damage_frequency': aggregated_frequency,
+            'total_potholes': total_potholes,
+            'total_cracks': total_cracks,
+            'pothole_events_count': pothole_events_count,
             'prophet_classification': new_data.get('prophet_classification', 
                                                    existing_item.get('prophet_classification', '')),
             'event_count': event_count,
@@ -208,6 +228,21 @@ class MetricsAggregator:
                 new_val = new_detailed.get(vehicle_type, 0)
                 aggregated_detailed[vehicle_type] = self.weighted_average(existing_val, new_val)
         
+        # Aggregate traffic density
+        existing_density = existing_item.get('traffic_density', 0.0)
+        new_density = new_data.get('traffic_density', 0.0)
+        aggregated_density = self.weighted_average(existing_density, new_density)
+        
+        # Keep peak vehicle count as max
+        existing_peak = existing_item.get('peak_vehicle_count', 0)
+        new_peak = new_data.get('peak_vehicle_count', 0)
+        # Convert Decimal to int if needed
+        if isinstance(existing_peak, Decimal):
+            existing_peak = int(existing_peak)
+        if isinstance(new_peak, Decimal):
+            new_peak = int(new_peak)
+        peak_vehicle_count = max(existing_peak, new_peak)
+        
         # Update videos list
         existing_videos = existing_item.get('last_5_videos', [])
         new_videos = new_data.get('videos', [])
@@ -223,6 +258,8 @@ class MetricsAggregator:
             'vehicle_count_avg': aggregated_count,
             'vehicle_composition': aggregated_comp,
             'vehicle_detailed': aggregated_detailed,
+            'traffic_density': aggregated_density,
+            'peak_vehicle_count': peak_vehicle_count,
             'road_name': new_data.get('road_name', existing_item.get('road_name', '')),
             'peak_hour_flag': new_data.get('peak_hour_flag', False),
             'congestion_level': new_data.get('congestion_level', 
@@ -258,6 +295,11 @@ class MetricsAggregator:
         item['sensor_metrics'] = data.get('sensor_metrics', {})
         item['derived_metrics'] = data.get('derived_metrics', {})
         item['road_damage_area_avg'] = data.get('road_damage_area_avg', 0.0)
+        item['damage_severity_score'] = data.get('damage_severity_score', 0.0)
+        item['damage_frequency'] = data.get('damage_frequency', 0.0)
+        item['total_potholes'] = data.get('total_potholes', 0)
+        item['total_cracks'] = data.get('total_cracks', 0)
+        item['pothole_events_count'] = data.get('pothole_events_count', 0)
         item['prophet_classification'] = data.get('prophet_classification', 'moderate')
         item['event_count'] = 1
         item['last_5_videos'] = data.get('videos', [])[:self.max_videos]
@@ -289,6 +331,8 @@ class MetricsAggregator:
         item['vehicle_count_avg'] = data.get('vehicle_count_avg', 0.0)
         item['vehicle_composition'] = data.get('vehicle_composition', {})
         item['vehicle_detailed'] = data.get('vehicle_detailed', {})
+        item['traffic_density'] = data.get('traffic_density', 0.0)
+        item['peak_vehicle_count'] = data.get('peak_vehicle_count', 0)
         item['road_name'] = data.get('road_name', '')
         item['peak_hour_flag'] = data.get('peak_hour_flag', False)
         item['congestion_level'] = data.get('congestion_level', 'low')
