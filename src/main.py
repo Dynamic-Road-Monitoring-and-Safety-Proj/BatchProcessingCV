@@ -229,7 +229,8 @@ class BatchProcessor:
                 csv_path=csv_path,
                 video_filename=video_name,
                 pothole_detections=pothole_frame_results,
-                fps=4.0
+                fps=4.0,
+                total_frames=total_frames_processed
             )
             
             # Get H3 hexagon details

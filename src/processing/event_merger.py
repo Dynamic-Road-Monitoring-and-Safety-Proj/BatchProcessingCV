@@ -686,7 +686,8 @@ class EventMerger:
         csv_path: str,
         video_filename: str,
         pothole_detections: List[Dict[str, Any]],
-        fps: float = 4.0
+        fps: float = 4.0,
+        total_frames: int = 0
     ) -> List[Dict[str, Any]]:
         """
         Main method to merge video detections with CSV sensor data.
@@ -697,6 +698,7 @@ class EventMerger:
             video_filename: Name of video file (for timestamp extraction)
             pothole_detections: List of pothole detection dictionaries
             fps: Video frames per second
+            total_frames: Total frames processed (used to compute video duration for filtering)
             
         Returns:
             List of merged event dictionaries
@@ -715,7 +717,21 @@ class EventMerger:
             if df is None or len(df) == 0:
                 logger.error("Failed to load CSV or CSV is empty")
                 return []
-            
+
+            # --- Filter CSV to this video's time window only ---
+            # Without this, every video in a session reports every trigger across
+            # the entire recording (thousands of false events).
+            if 'timestamp' in df.columns:
+                video_duration_s = (total_frames / fps) if (total_frames > 0 and fps > 0) else 30.0
+                buffer_s = 2.0  # small buffer to catch edge events
+                video_end_time = video_start_time + timedelta(seconds=video_duration_s + buffer_s)
+                window_start = video_start_time - timedelta(seconds=buffer_s)
+                df = df[(df['timestamp'] >= window_start) & (df['timestamp'] <= video_end_time)].copy()
+                if len(df) == 0:
+                    logger.info(f"No CSV rows in video time window [{window_start} – {video_end_time}]")
+                    return []
+                logger.info(f"CSV filtered to {len(df)} rows for video window ({video_duration_s:.1f}s)")
+
             # Identify pothole trigger events
             events = self.identify_pothole_events(df)
             
