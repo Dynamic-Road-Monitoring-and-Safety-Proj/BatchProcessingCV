@@ -5,6 +5,9 @@ Optimized with streaming frame extraction and efficient batch processing.
 
 import cv2
 import sys
+import json
+import shutil
+import subprocess
 import numpy as np
 from typing import List, Dict, Any, Optional, Tuple, Generator, Iterator
 from pathlib import Path
@@ -35,7 +38,144 @@ class VideoProcessor:
         self.target_height = config.target_frame_height
         self.batch_size = getattr(config, 'batch_size', 8)
         logger.info("VideoProcessor initialized")
-    
+
+    # ------------------------------------------------------------------
+    # Internal helpers for codec-agnostic video opening
+    # ------------------------------------------------------------------
+
+    def _try_open_capture(self, video_path: str) -> Optional[cv2.VideoCapture]:
+        """
+        Try to open a cv2.VideoCapture using multiple backends.
+        Returns an opened capture, or None if all backends fail.
+        """
+        cap = cv2.VideoCapture(video_path)
+        if cap.isOpened():
+            return cap
+        cap.release()
+
+        # Try explicit FFMPEG backend (fixes headless Linux servers / Windows without DirectShow codecs)
+        cap = cv2.VideoCapture(video_path, cv2.CAP_FFMPEG)
+        if cap.isOpened():
+            logger.info(f"Opened via CAP_FFMPEG: {Path(video_path).name}")
+            return cap
+        cap.release()
+
+        logger.error(
+            f"All OpenCV backends failed to open: {video_path}. "
+            f"Ensure ffmpeg is installed and opencv-python (not headless) is used on the server."
+        )
+        return None
+
+    def _get_metadata_ffprobe(self, video_path: str) -> Dict[str, Any]:
+        """
+        Get video metadata via ffprobe when OpenCV backends are unavailable.
+        Returns a metadata dict (same keys as get_video_metadata).
+        """
+        metadata: Dict[str, Any] = {
+            'path': video_path,
+            'name': Path(video_path).name,
+            'total_frames': 0,
+            'fps': 0.0,
+            'duration': 0.0,
+            'width': 0,
+            'height': 0,
+        }
+        ffprobe_bin = shutil.which('ffprobe')
+        if not ffprobe_bin:
+            logger.error("ffprobe not found in PATH — cannot retrieve metadata as fallback")
+            return metadata
+        try:
+            cmd = [
+                ffprobe_bin, '-v', 'quiet',
+                '-print_format', 'json',
+                '-show_streams', '-show_format',
+                video_path,
+            ]
+            result = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+            info = json.loads(result.stdout)
+            vstream = next(
+                (s for s in info.get('streams', []) if s.get('codec_type') == 'video'),
+                None,
+            )
+            if vstream:
+                metadata['width'] = int(vstream.get('width', 0))
+                metadata['height'] = int(vstream.get('height', 0))
+                # fps may be "30000/1001" — evaluate safely
+                fps_str = vstream.get('r_frame_rate', '0/1')
+                try:
+                    num, den = fps_str.split('/')
+                    metadata['fps'] = float(num) / float(den) if float(den) else 0.0
+                except Exception:
+                    metadata['fps'] = 0.0
+                nb_frames = vstream.get('nb_frames')
+                if nb_frames:
+                    metadata['total_frames'] = int(nb_frames)
+                elif metadata['fps'] > 0:
+                    dur = float(info.get('format', {}).get('duration', 0))
+                    metadata['total_frames'] = int(dur * metadata['fps'])
+                    metadata['duration'] = dur
+                if metadata['total_frames'] > 0 and metadata['fps'] > 0:
+                    metadata['duration'] = metadata['total_frames'] / metadata['fps']
+            logger.info(
+                f"ffprobe metadata for {metadata['name']}: "
+                f"{metadata['width']}x{metadata['height']} @ {metadata['fps']:.2f} fps"
+            )
+        except Exception as e:
+            logger.error(f"ffprobe metadata extraction failed for {video_path}: {e}")
+        return metadata
+
+    def _extract_frames_ffmpeg(
+        self,
+        video_path: str,
+        fps: int = 4,
+        width: int = 0,
+        height: int = 0,
+    ) -> Generator[Tuple[int, np.ndarray], None, None]:
+        """
+        Fallback frame extractor using ffmpeg subprocess pipe.
+        Used when all OpenCV backends fail to open the video.
+        """
+        ffmpeg_bin = shutil.which('ffmpeg')
+        if not ffmpeg_bin:
+            logger.error("ffmpeg not found in PATH — cannot use ffmpeg frame-extraction fallback")
+            return
+
+        # Resolve dimensions if not provided
+        if width == 0 or height == 0:
+            meta = self._get_metadata_ffprobe(video_path)
+            width, height = meta['width'], meta['height']
+        if width == 0 or height == 0:
+            logger.error(f"Cannot determine frame dimensions for ffmpeg pipe fallback: {video_path}")
+            return
+
+        cmd = [
+            ffmpeg_bin,
+            '-i', video_path,
+            '-vf', f'fps={fps}',
+            '-f', 'rawvideo',
+            '-pix_fmt', 'bgr24',
+            'pipe:1',
+        ]
+        frame_size = width * height * 3
+        frame_number = 0
+        proc: Optional[subprocess.Popen] = None
+        try:
+            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            logger.info(f"ffmpeg pipe fallback started for {Path(video_path).name}")
+            while True:
+                raw = proc.stdout.read(frame_size)
+                if len(raw) < frame_size:
+                    break
+                frame = np.frombuffer(raw, dtype=np.uint8).reshape((height, width, 3))
+                yield frame_number, frame.copy()
+                frame_number += 1
+            logger.info(f"ffmpeg pipe extracted {frame_number} frames from {Path(video_path).name}")
+        except Exception as e:
+            logger.error(f"ffmpeg pipe extraction error for {video_path}: {e}")
+        finally:
+            if proc is not None and proc.poll() is None:
+                proc.terminate()
+
     def extract_frames(self, video_path: str, fps: int = 4) -> List[Tuple[int, np.ndarray]]:
         """
         Extract frames from video file at specified FPS (matching notebook approach).
@@ -66,10 +206,12 @@ class VideoProcessor:
         """
         cap = None
         try:
-            cap = cv2.VideoCapture(video_path)
+            cap = self._try_open_capture(video_path)
             
-            if not cap.isOpened():
-                logger.error(f"Failed to open video: {video_path}")
+            if cap is None:
+                # All OpenCV backends failed — use ffmpeg subprocess pipe as last resort
+                logger.warning(f"Falling back to ffmpeg pipe for: {Path(video_path).name}")
+                yield from self._extract_frames_ffmpeg(video_path, fps)
                 return
             
             video_fps = cap.get(cv2.CAP_PROP_FPS)
@@ -222,24 +364,28 @@ class VideoProcessor:
         }
         
         try:
-            cap = cv2.VideoCapture(video_path)
-            
-            if cap.isOpened():
-                metadata['total_frames'] = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
-                metadata['fps'] = cap.get(cv2.CAP_PROP_FPS)
-                metadata['width'] = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
-                metadata['height'] = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
-                
-                # Fallback: if header didn't give dimensions, read first frame
-                if metadata['width'] == 0 or metadata['height'] == 0:
-                    ret, frame = cap.read()
-                    if ret and frame is not None and frame.size > 0:
-                        metadata['height'], metadata['width'] = frame.shape[:2]
-                        logger.debug(f"Got dimensions from first frame: {metadata['width']}x{metadata['height']}")
-                metadata['duration'] = metadata['total_frames'] / metadata['fps'] \
-                    if metadata['fps'] > 0 else 0
-                
-                cap.release()
+            cap = self._try_open_capture(video_path)
+
+            if cap is None:
+                # All OpenCV backends failed — use ffprobe as fallback
+                logger.warning(f"OpenCV could not open {Path(video_path).name}, trying ffprobe for metadata")
+                return self._get_metadata_ffprobe(video_path)
+
+            metadata['total_frames'] = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+            metadata['fps'] = cap.get(cv2.CAP_PROP_FPS)
+            metadata['width'] = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+            metadata['height'] = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+
+            # Fallback: if header didn't give dimensions, read first frame
+            if metadata['width'] == 0 or metadata['height'] == 0:
+                ret, frame = cap.read()
+                if ret and frame is not None and frame.size > 0:
+                    metadata['height'], metadata['width'] = frame.shape[:2]
+                    logger.debug(f"Got dimensions from first frame: {metadata['width']}x{metadata['height']}")
+            metadata['duration'] = metadata['total_frames'] / metadata['fps'] \
+                if metadata['fps'] > 0 else 0
+
+            cap.release()
         except Exception as e:
             logger.error(f"Error getting video metadata: {e}")
         
