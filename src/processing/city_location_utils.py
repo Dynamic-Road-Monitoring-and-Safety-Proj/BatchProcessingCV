@@ -7,7 +7,6 @@ import sys
 import requests
 from pathlib import Path as _Path
 from typing import Dict, Any, Optional, Tuple
-from functools import lru_cache
 
 _project_root = str(_Path(__file__).parent.parent.parent.resolve())
 if _project_root not in sys.path:
@@ -16,6 +15,10 @@ if _project_root not in sys.path:
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
+
+# Module-level cache shared across all instances and GC-safe
+# Key: (rounded_lat, rounded_lon, provider) -> (city, state)
+_CITY_STATE_CACHE: Dict[tuple, Tuple[Optional[str], Optional[str]]] = {}
 
 
 class CityLocationUtils:
@@ -48,11 +51,11 @@ class CityLocationUtils:
         
         logger.info(f"CityLocationUtils initialized with provider: {self.provider}")
     
-    @lru_cache(maxsize=1000)
     def get_city_and_state(self, lat: float, lon: float) -> Tuple[Optional[str], Optional[str]]:
         """
         Get city and state from coordinates.
-        Results are cached to avoid repeated API calls.
+        Results are cached in a module-level dict keyed on rounded coords
+        to avoid repeated API calls and GC issues with @lru_cache on instance methods.
         
         Args:
             lat: Latitude
@@ -61,15 +64,23 @@ class CityLocationUtils:
         Returns:
             Tuple of (city, state) or (None, None) if failed
         """
+        # Round to 3 decimals (~111m) — same city at this granularity
+        cache_key = (round(lat, 3), round(lon, 3), self.provider)
+        if cache_key in _CITY_STATE_CACHE:
+            return _CITY_STATE_CACHE[cache_key]
+        
         if self.provider == 'opencage':
-            return self._get_from_opencage(lat, lon)
+            result = self._get_from_opencage(lat, lon)
         elif self.provider == 'nominatim':
-            return self._get_from_nominatim(lat, lon)
+            result = self._get_from_nominatim(lat, lon)
         elif self.provider == 'google':
-            return self._get_from_google(lat, lon)
+            result = self._get_from_google(lat, lon)
         else:
             logger.error(f"Unknown provider: {self.provider}")
-            return None, None
+            result = (None, None)
+        
+        _CITY_STATE_CACHE[cache_key] = result
+        return result
     
     def _get_from_opencage(self, lat: float, lon: float) -> Tuple[Optional[str], Optional[str]]:
         """

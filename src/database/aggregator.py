@@ -144,6 +144,15 @@ class MetricsAggregator:
         # Increment event count
         event_count = existing_item.get('event_count', 0) + 1
         
+        # Re-evaluate prophet_classification from aggregated severity score
+        # rather than blindly taking the most-recent video's classification
+        if aggregated_severity >= 70:
+            prophet_class = 'severe'
+        elif aggregated_severity >= 30:
+            prophet_class = 'moderate'
+        else:
+            prophet_class = 'good'
+        
         # Create updated item
         updated_item = {
             'hex_id': existing_item['hex_id'],
@@ -155,8 +164,7 @@ class MetricsAggregator:
             'total_potholes': total_potholes,
             'total_cracks': total_cracks,
             'pothole_events_count': pothole_events_count,
-            'prophet_classification': new_data.get('prophet_classification', 
-                                                   existing_item.get('prophet_classification', '')),
+            'prophet_classification': prophet_class,
             'event_count': event_count,
             'last_5_videos': updated_videos,
             'last_corporation_visit': existing_item.get('last_corporation_visit'),
@@ -251,6 +259,16 @@ class MetricsAggregator:
         # Increment event count
         event_count = existing_item.get('event_count', 0) + 1
         
+        # Re-evaluate congestion_level from aggregated velocity instead of
+        # blindly taking the most-recent video's classification.
+        # Thresholds mirror ProcessingConfig defaults: <20 high, <40 medium, else low
+        if aggregated_velocity < 20.0:
+            recalc_congestion = 'high'
+        elif aggregated_velocity < 40.0:
+            recalc_congestion = 'medium'
+        else:
+            recalc_congestion = 'low'
+        
         # Create updated item
         updated_item = {
             'hex_id': existing_item['hex_id'],
@@ -262,8 +280,7 @@ class MetricsAggregator:
             'peak_vehicle_count': peak_vehicle_count,
             'road_name': new_data.get('road_name', existing_item.get('road_name', '')),
             'peak_hour_flag': new_data.get('peak_hour_flag', False),
-            'congestion_level': new_data.get('congestion_level', 
-                                            existing_item.get('congestion_level', '')),
+            'congestion_level': recalc_congestion,
             'event_count': event_count,
             'last_5_videos': updated_videos,
             'last_updated': datetime.utcnow().isoformat(),

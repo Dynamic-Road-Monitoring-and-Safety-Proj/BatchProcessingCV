@@ -366,9 +366,10 @@ class DynamoDBManager:
             return False
     
     @retry_dynamodb_operation
-    def mark_video_processed(self, table_name: str, device_id: str, date_str: str, video_name: str, status: str = 'processed') -> bool:
+    def mark_video_processed(self, table_name: str, device_id: str, date_str: str, video_name: str, status: str = 'processed', report_data: Optional[Dict[str, Any]] = None) -> bool:
         """
-        Mark a video as processed or skipped.
+        Mark a video as processed or skipped, optionally enriching the item
+        with a full per-video report (road condition, damage, sensor metrics, etc.).
         
         Args:
             table_name: Processed videos table name
@@ -376,6 +377,7 @@ class DynamoDBManager:
             date_str: Date string (dd-mm-yyyy)
             video_name: Video filename
             status: 'processed' or 'skipped' - skipped videos can be retried later
+            report_data: Optional dict of per-video metrics to store alongside status
             
         Returns:
             True if successful
@@ -396,7 +398,11 @@ class DynamoDBManager:
                 'ttl': int((datetime.utcnow().timestamp()) + (365 * 24 * 60 * 60))  # 1 year TTL
             }
             
-            table.put_item(Item=item)
+            # Merge per-video report data if provided
+            if report_data:
+                item.update(report_data)
+            
+            table.put_item(Item=sanitize_for_dynamodb(item))
             logger.debug(f"Marked video {status}: {device_id}/{video_key}")
             return True
         except ClientError as e:
