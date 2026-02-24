@@ -638,6 +638,7 @@ def _process_one_video(
                 video_filename=vname,
                 pothole_detections=pothole_frame_results,
                 fps=4.0,
+                total_frames=total_frames,
             )
     except Exception as e:
         log.debug(f"         event_merger: {e}")

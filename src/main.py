@@ -229,7 +229,8 @@ class BatchProcessor:
                 csv_path=csv_path,
                 video_filename=video_name,
                 pothole_detections=pothole_frame_results,
-                fps=4.0
+                fps=4.0,
+                total_frames=total_frames_processed
             )
             
             # Get H3 hexagon details
@@ -542,16 +543,25 @@ class BatchProcessor:
             sensor_data = event_result.get('sensor_data', {})
             aggregated = event_result.get('aggregated_metrics', {})
             
+            # Calculate prophet_classification from damage severity score
+            damage_severity = aggregated.get('damage_severity_score', 0.0)
+            if damage_severity >= 70:
+                prophet_class = 'severe'
+            elif damage_severity >= 30:
+                prophet_class = 'moderate'
+            else:
+                prophet_class = 'good'
+            
             damage_data = {
                 'sensor_metrics': sensor_data.get('sensor_averages', {}),
                 'derived_metrics': sensor_data.get('derived_metrics', {}),
                 'road_damage_area_avg': aggregated.get('road_damage_area_avg', 0.0),
-                'damage_severity_score': aggregated.get('damage_severity_score', 0.0),
+                'damage_severity_score': damage_severity,
                 'damage_frequency': aggregated.get('damage_frequency', 0.0),
                 'total_potholes': aggregated.get('road_damage_counts', {}).get('potholes', 0),
                 'total_cracks': aggregated.get('road_damage_counts', {}).get('road_cracks', 0),
                 'pothole_events_count': len(event_result.get('pothole_events', [])),
-                'prophet_classification': 'moderate',
+                'prophet_classification': prophet_class,
                 'location': {
                     'lat': lat,
                     'lon': lon,
