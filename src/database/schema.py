@@ -102,7 +102,12 @@ class TableSchema:
                 'ride_comfort_score': 0.0
             },
             'road_damage_area_avg': 0.0,
-            'prophet_classification': '',  # "severe" | "moderate" | "good"
+            'damage_severity_score': 0.0,   # 0-100 scale
+            'damage_frequency': 0.0,        # % of frames with damage
+            'total_potholes': 0,
+            'total_cracks': 0,
+            'pothole_events_count': 0,       # Events merged from sensor data
+            'prophet_classification': '',    # "severe" | "moderate" | "good"
             'event_count': 0,
             'last_5_videos': [],  # List of S3 URIs
             'last_corporation_visit': None,
@@ -143,6 +148,8 @@ class TableSchema:
                 'truck': 0,
                 'tractor': 0
             },
+            'traffic_density': 0.0,       # Vehicles per frame
+            'peak_vehicle_count': 0,       # Max vehicles in single frame
             'road_name': '',
             'peak_hour_flag': False,
             'congestion_level': '',  # "high" | "medium" | "low"
