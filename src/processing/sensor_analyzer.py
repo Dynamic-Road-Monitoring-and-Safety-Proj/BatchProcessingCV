@@ -551,10 +551,36 @@ class SensorAnalyzer:
     # Timestamp-based lookups
     # ------------------------------------------------------------------
 
+    @staticmethod
+    def _normalize_timestamps_to_date(df: pd.DataFrame, target_time: datetime) -> pd.DataFrame:
+        """
+        Normalize CSV timestamps to match the date of target_time.
+
+        When the CSV contains time-only values (e.g. "19:01:17.636"),
+        pd.to_datetime assigns *today's* date which may differ from the
+        recording date embedded in the video filename.  This helper
+        shifts all CSV timestamps so they share the same DATE as
+        target_time, keeping the time-of-day unchanged.
+        """
+        if 'timestamp' not in df.columns or df['timestamp'].dropna().empty:
+            return df
+        first_ts = df['timestamp'].dropna().iloc[0]
+        csv_date = pd.Timestamp(first_ts).normalize()          # midnight of CSV date
+        target_date = pd.Timestamp(target_time).normalize()     # midnight of target
+        if csv_date != target_date:
+            shift = target_date - csv_date
+            df = df.copy()
+            df['timestamp'] = df['timestamp'] + shift
+        return df
+
     def get_time_window_data(self, df: pd.DataFrame,
                              start_time: datetime, end_time: datetime) -> pd.DataFrame:
-        mask = (df['timestamp'] >= start_time) & (df['timestamp'] <= end_time)
-        return df[mask]
+        """Return CSV rows within [start_time, end_time], auto-normalizing dates."""
+        if df is None or df.empty or 'timestamp' not in df.columns:
+            return pd.DataFrame()
+        df_norm = self._normalize_timestamps_to_date(df, start_time)
+        mask = (df_norm['timestamp'] >= start_time) & (df_norm['timestamp'] <= end_time)
+        return df_norm[mask]
 
     def get_location_at_timestamp(
         self,
@@ -568,6 +594,10 @@ class SensorAnalyzer:
           2. Nearest valid reading (any distance)
           3. Median of all valid readings
           4. (0.0, 0.0) — genuinely no GPS available
+
+        Automatically normalizes the CSV date to match target_time so
+        that time-only CSVs (where pd.to_datetime defaults to today)
+        still match correctly against the video's recording date.
         """
         try:
             if df is None or df.empty:
@@ -583,6 +613,9 @@ class SensorAnalyzer:
                 lat = _safe_float(df_filled['lat'].median())
                 lon = _safe_float(df_filled['lon'].median())
                 return (lat, lon)
+
+            # ── Normalize CSV timestamps to the same date as target_time ──
+            df_filled = self._normalize_timestamps_to_date(df_filled, target_time)
 
             time_diffs = (df_filled['timestamp'] - target_time).abs()
             min_idx = time_diffs.idxmin()
@@ -604,3 +637,107 @@ class SensorAnalyzer:
 
         except Exception:
             return (0.0, 0.0)
+
+    # ------------------------------------------------------------------
+    # Per-video sensor analysis
+    # ------------------------------------------------------------------
+
+    def analyze_sensor_data_for_window(
+        self,
+        df: pd.DataFrame,
+        video_start: datetime,
+        duration_seconds: float,
+        buffer_seconds: float = 2.0,
+    ) -> Dict[str, Any]:
+        """
+        Compute sensor metrics for a specific video's time window.
+
+        Returns the same structure as ``analyze_sensor_data`` but only
+        considers CSV rows that fall within
+        [video_start - buffer, video_start + duration + buffer].
+
+        Falls back to whole-DF analysis when the time window is empty
+        (e.g. no timestamp column or no rows match).
+        """
+        SAFE_DEFAULTS: Dict[str, Any] = {
+            'sensor_averages': {
+                'acc_x_avg': 0.0, 'acc_y_avg': 0.0, 'acc_z_avg': 0.0,
+                'gyro_x_avg': 0.0, 'gyro_y_avg': 0.0, 'gyro_z_avg': 0.0,
+            },
+            'derived_metrics': {
+                'roughness_index': 0.0, 'spike_index': 0.0,
+                'vertical_displacement': 0.0, 'jerk_magnitude': 0.0,
+                'ride_comfort_score': 50.0,
+            },
+            'velocity_avg': 0.0,
+            'location': {'lat': 0.0, 'lon': 0.0},
+            'sample_count': 0,
+            'data_quality': 'none',
+        }
+
+        if df is None or df.empty:
+            return SAFE_DEFAULTS
+
+        try:
+            from datetime import timedelta
+            win_start = video_start - timedelta(seconds=buffer_seconds)
+            win_end   = video_start + timedelta(seconds=duration_seconds + buffer_seconds)
+            window_df = self.get_time_window_data(df, win_start, win_end)
+
+            if window_df.empty or len(window_df) < 2:
+                logger.debug(f"Window [{win_start} – {win_end}] yielded {len(window_df)} rows, using full DF")
+                window_df = self._normalize_timestamps_to_date(df, video_start)
+
+            # NaN ratio for quality
+            _sensor_cols = ['accelerometer_x', 'accelerometer_y', 'accelerometer_z',
+                            'gyroscope_x', 'gyroscope_y', 'gyroscope_z', 'velocity']
+            _total_cells = len(window_df) * len(_sensor_cols)
+            _nan_cells = sum(window_df[c].isna().sum() for c in _sensor_cols if c in window_df.columns)
+            _nan_ratio = _nan_cells / _total_cells if _total_cells > 0 else 1.0
+            data_quality = 'good' if _nan_ratio < 0.1 else ('partial' if _nan_ratio < 0.5 else 'none')
+
+            acc_x_avg = _safe_float(window_df['accelerometer_x'].mean())
+            acc_y_avg = _safe_float(window_df['accelerometer_y'].mean())
+            acc_z_avg = _safe_float(window_df['accelerometer_z'].mean())
+            gyro_x_avg = _safe_float(window_df['gyroscope_x'].mean())
+            gyro_y_avg = _safe_float(window_df['gyroscope_y'].mean())
+            gyro_z_avg = _safe_float(window_df['gyroscope_z'].mean())
+            velocity_avg = _safe_float(window_df['velocity'].mean())
+
+            if velocity_avg > 0 and velocity_avg < 1.5:
+                velocity_avg *= 3.6
+
+            roughness_index = self.calculate_roughness_index(window_df)
+            spike_index = self.calculate_spike_index(window_df)
+            vertical_displacement = self.calculate_vertical_displacement(window_df)
+            jerk_magnitude = self.calculate_jerk_magnitude(window_df)
+            ride_comfort_score = self.calculate_ride_comfort_score({
+                'roughness_index': roughness_index,
+                'spike_index': spike_index,
+                'vertical_displacement': vertical_displacement,
+                'jerk_magnitude': jerk_magnitude,
+            })
+
+            lat = _safe_float(window_df['lat'].median())
+            lon = _safe_float(window_df['lon'].median())
+
+            return {
+                'sensor_averages': {
+                    'acc_x_avg': acc_x_avg, 'acc_y_avg': acc_y_avg, 'acc_z_avg': acc_z_avg,
+                    'gyro_x_avg': gyro_x_avg, 'gyro_y_avg': gyro_y_avg, 'gyro_z_avg': gyro_z_avg,
+                },
+                'derived_metrics': {
+                    'roughness_index': roughness_index,
+                    'spike_index': spike_index,
+                    'vertical_displacement': vertical_displacement,
+                    'jerk_magnitude': jerk_magnitude,
+                    'ride_comfort_score': ride_comfort_score,
+                },
+                'velocity_avg': velocity_avg,
+                'location': {'lat': lat, 'lon': lon},
+                'sample_count': len(window_df),
+                'data_quality': data_quality,
+            }
+        except Exception as e:
+            logger.error(f"Error in per-window sensor analysis: {e}")
+            return SAFE_DEFAULTS

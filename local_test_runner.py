@@ -643,6 +643,22 @@ def _process_one_video(
     except Exception as e:
         log.debug(f"         event_merger: {e}")
 
+    # ── Per-video sensor metrics (time-windowed, not whole-CSV) ──────
+    duration_s = round(total_frames / 4.0, 2)
+    per_video_sensor = csv_metrics  # fallback
+    if video_ts and csv_df is not None and not csv_df.empty:
+        try:
+            pv = sensor_analyzer.analyze_sensor_data_for_window(
+                csv_df, video_ts, duration_s, buffer_seconds=2.0,
+            )
+            if pv.get("sample_count", 0) > 0:
+                per_video_sensor = pv
+                log.debug(f"         Per-video sensor : {pv['sample_count']} rows, "
+                          f"roughness={pv['derived_metrics']['roughness_index']:.4f}, "
+                          f"comfort={pv['derived_metrics']['ride_comfort_score']:.1f}")
+        except Exception as e:
+            log.debug(f"         per-video sensor fallback: {e}")
+
     # H3 hex IDs
     hex_damage = hex_cong = ""
     if loc_utils and (lat != 0.0 or lon != 0.0):
@@ -659,11 +675,11 @@ def _process_one_video(
         "location": {"lat": lat, "lon": lon, "hex_id_damage": hex_damage, "hex_id_congestion": hex_cong},
         "video_metadata": {
             "total_frames": total_frames,
-            "duration_seconds": round(total_frames / 4.0, 2),
+            "duration_seconds": duration_s,
             "fps": 4.0,
         },
         "aggregated_metrics": agg,
-        "sensor_data": csv_metrics,
+        "sensor_data": per_video_sensor,
         "pothole_events": merged_events,
         "vehicle_frame_results": vehicle_frame_results,
     }

@@ -210,16 +210,17 @@ class BatchProcessor:
             lat = location.get('lat', 0.0)
             lon = location.get('lon', 0.0)
             
-            # Try to get more precise GPS from CSV using video timestamp
+            # Load CSV once for both GPS lookup and per-video sensor analysis
             video_timestamp = self.event_merger.extract_video_timestamp(video_name)
-            if video_timestamp is not None:
-                csv_df = self.sensor_analyzer.load_csv(csv_path)
-                if csv_df is not None and not csv_df.empty:
-                    per_video_lat, per_video_lon = self.sensor_analyzer.get_location_at_timestamp(
-                        csv_df, video_timestamp, tolerance_seconds=30.0
-                    )
-                    if per_video_lat != 0.0 or per_video_lon != 0.0:
-                        lat, lon = per_video_lat, per_video_lon
+            csv_df = self.sensor_analyzer.load_csv(csv_path)
+            
+            # Try to get more precise GPS from CSV using video timestamp
+            if video_timestamp is not None and csv_df is not None and not csv_df.empty:
+                per_video_lat, per_video_lon = self.sensor_analyzer.get_location_at_timestamp(
+                    csv_df, video_timestamp, tolerance_seconds=30.0
+                )
+                if per_video_lat != 0.0 or per_video_lon != 0.0:
+                    lat, lon = per_video_lat, per_video_lon
             
             # Convert to H3 hex
             hex_id = self.location_utils.lat_lon_to_h3(lat, lon)
@@ -239,6 +240,20 @@ class BatchProcessor:
             
             # Calculate video metadata
             video_duration_seconds = total_frames_processed / 4.0  # fps=4
+            
+            # ── Per-video sensor metrics (from this video's time window only) ──
+            per_video_sensor = csv_data  # fallback: whole-CSV summary
+            if video_timestamp is not None and csv_df is not None and not csv_df.empty:
+                try:
+                    pv = self.sensor_analyzer.analyze_sensor_data_for_window(
+                        csv_df, video_timestamp, video_duration_seconds, buffer_seconds=2.0,
+                    )
+                    if pv.get('sample_count', 0) > 0:
+                        per_video_sensor = pv
+                        logger.info(f"Per-video sensor: {pv['sample_count']} rows, "
+                                    f"roughness={pv['derived_metrics']['roughness_index']:.4f}")
+                except Exception as pv_err:
+                    logger.debug(f"Per-video sensor fallback to whole CSV: {pv_err}")
             
             # Original video S3 key
             original_s3_key = f"videos/{date_str}/{device_id}/{video_name}"
@@ -319,7 +334,7 @@ class BatchProcessor:
                 },
                 'frames': vehicle_frame_results,
                 'aggregated_metrics': aggregated_metrics,
-                'sensor_data': csv_data,
+                'sensor_data': per_video_sensor,
                 'pothole_events': merged_events
             }
             
