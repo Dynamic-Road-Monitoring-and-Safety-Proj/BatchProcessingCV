@@ -2,6 +2,8 @@
 
 A modular Python application for GPU-accelerated batch processing of video and sensor data from S3, with automated inference, metrics calculation, and **city-based DynamoDB storage** with hexagon-level aggregation.
 
+Part of the [SadakVision](https://sadakvision.com) road-safety platform ([Dynamic-Road-Monitoring-and-Safety-Proj](https://github.com/Dynamic-Road-Monitoring-and-Safety-Proj) org). This is the CV/metrics backbone: it ingests the raw video and sensor uploads produced by SadakVision's Android apps ([`Sensors_prod`](https://github.com/Dynamic-Road-Monitoring-and-Safety-Proj/Sensors_prod), [`RS-TM`](https://github.com/Dynamic-Road-Monitoring-and-Safety-Proj/RS-TM)) and turns them into the road-damage, congestion, and driver-behavior metrics rendered on the [`web_v2`](https://github.com/Dynamic-Road-Monitoring-and-Safety-Proj/web_v2) dashboard.
+
 ## 🆕 Recent Updates (December 2025)
 
 ### City-Based DynamoDB Architecture
