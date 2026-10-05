@@ -1,9 +1,13 @@
 # Patrol dashboard API
 
-Read-only Lambda behind a Function URL (stack output `ApiUrl`; dev:
-`https://so6rglxfrmc5pwl6rvstyjxwbm0ydqjf.lambda-url.ap-south-1.on.aws/`). GET only, JSON responses, CORS
-limited to the stack's `AllowedOrigins` (sadakvision.com, www, localhost:8080). There is no login check (decided
-2026-10-05). The API only reads, and media links are 10-minute presigned URLs for keys stored on events.
+Read-only Lambda behind a Function URL (stack output `ApiUrl`). GET only, JSON responses, CORS limited to the
+stack's `AllowedOrigins` (sadakvision.com, www, localhost:8080). There is no login check (decided 2026-10-05).
+The API only reads, and media links are 10-minute presigned URLs for keys stored on events.
+
+| Stage | API (`ApiUrl`) | Trigger (`TriggerUrl`) |
+|---|---|---|
+| prod (used by sadakvision.com) | `https://y3zgikv7r7ckwokm7lflcovpcy0bacsv.lambda-url.ap-south-1.on.aws/` | `https://4motmbyzgs736slankzv25x7je0uabnx.lambda-url.ap-south-1.on.aws/` |
+| dev (includes simulator test data) | `https://so6rglxfrmc5pwl6rvstyjxwbm0ydqjf.lambda-url.ap-south-1.on.aws/` | `https://puexj7udhk577drnaya5x5vbu40edlvl.lambda-url.ap-south-1.on.aws/` |
 
 | Request | Returns |
 |---|---|
@@ -16,6 +20,19 @@ limited to the stack's `AllowedOrigins` (sadakvision.com, www, localhost:8080). 
 | `?type=quality[&status=open\|resolved\|all]` | `{total, by_reason, by_severity, items: [{s3_key, reasons, details, severity, status, first_seen_ms, last_seen_ms}]}` |
 
 Errors are `{error}` with 400 (bad input), 404 (no such event or media) or 405 (not GET).
+
+`?type=health` also returns `running` (a run holds the lease right now), `last_trigger_ms` and the server's
+`now_ms`.
+
+## Trigger (`TriggerUrl`, POST only)
+
+There is no schedule. The dashboard's **Process uploads** button POSTs here to start one sweep run.
+
+| Response | Meaning |
+|---|---|
+| `202 {status: "started", task_id, started_ms}` | A run was started. It is done when `health.last_run.last_run_finished_ms >= started_ms` and `running` is false. |
+| `409 {status: "already_running", now_ms}` | A run is in progress. |
+| `429 {status: "cooldown", retry_after_s, now_ms}` | Allows one start per 5 minutes, so the public URL can't run up costs. |
 
 ## Event fields the dashboard uses
 
