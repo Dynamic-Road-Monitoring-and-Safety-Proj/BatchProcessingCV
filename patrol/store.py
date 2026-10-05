@@ -198,12 +198,14 @@ class Store:
                             extra_names={"#k": "s3_key", "#st": "status"}, extra_values={":open": "open"})
 
     # ---------------------------------------------------------------- ingest state
-    def checkpoint_ms(self) -> int:
-        item = self.state.get_item(Key={"scope": "checkpoint"}).get("Item")
+    # Each key root has its own watermark ("checkpoint" for production, "checkpoint:<root>" for a
+    # test area), so processing test data can never move production's watermark past unprocessed uploads.
+    def checkpoint_ms(self, scope: str = "checkpoint") -> int:
+        item = self.state.get_item(Key={"scope": scope}).get("Item")
         return int(item["checkpoint_ms"]) if item and "checkpoint_ms" in item else 0
 
-    def save_run(self, attrs: dict) -> None:
-        self._update(self.state, {"scope": "checkpoint"}, attrs, list(attrs))
+    def save_run(self, attrs: dict, scope: str = "checkpoint") -> None:
+        self._update(self.state, {"scope": scope}, attrs, list(attrs))
 
     def acquire_lease(self, owner: str, now_ms: int, ttl_ms: int) -> bool:
         """At most one run at a time; an expired lease (crashed run) can be taken over."""

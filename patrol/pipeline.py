@@ -150,7 +150,8 @@ class Pipeline:
 
     def _run(self, mode, device, dt, started) -> dict:
         self.stats = Counter(dict.fromkeys(STAT_KEYS, 0))
-        previous_cp = self.store.checkpoint_ms()
+        scope = f"checkpoint:{self.cfg.root}" if self.cfg.root else "checkpoint"
+        previous_cp = self.store.checkpoint_ms(scope)
         listing = self._list(device, dt)
         self._quarantine = self.store.quarantine_items()
         units, days = self._select(mode, listing, previous_cp)
@@ -209,7 +210,7 @@ class Pipeline:
             # never move the watermark past a unit that failed: it is picked up again next run
             candidate = listing.max_ms if not failed_ms else min(listing.max_ms, min(failed_ms) - 1)
             run_attrs["checkpoint_ms"] = max(previous_cp, candidate)
-        self.store.save_run(run_attrs)
+        self.store.save_run(run_attrs, scope)
         self.stats["store_writes"] = self.store.writes
         result = {"status": run_attrs["last_run_status"], "mode": mode, "duration_ms": finished - started, **self.stats}
         if "checkpoint_ms" in run_attrs:

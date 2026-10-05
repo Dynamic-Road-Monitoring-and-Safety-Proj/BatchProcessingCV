@@ -75,7 +75,9 @@ def test_phone_sim_dataset_end_to_end(s3, ddb):
     (device,) = dump(ddb, "devices")
     assert (device["first_dt"], device["last_dt"], device["days_active"], device["events_total"]) == (DAY, "2026-10-02", 2, 6)
     assert (device["csv_rows_total"], device["app_version"]) == (600, "1.0-sim")
-    assert Store(ddb, STAGE).checkpoint_ms() == stats["checkpoint_ms"] > 0
+    store = Store(ddb, STAGE)
+    assert store.checkpoint_ms(f"checkpoint:{ROOT}") == stats["checkpoint_ms"] > 0
+    assert store.checkpoint_ms() == 0  # a test-area run never moves the production watermark
 
 
 def test_rerun_and_sweep_are_idempotent(s3, ddb):
@@ -201,7 +203,7 @@ def test_sweep_repairs_what_incremental_missed(s3, ddb):
     table = ddb.Table(table_names(STAGE)["events"])
     victim = events_by_stem(ddb)["2026-10-01_14-03-40-500"]
     table.delete_item(Key={"pk": victim["pk"], "sk": victim["sk"]})
-    Store(ddb, STAGE).save_run({"checkpoint_ms": now_ms() + 10 * 3_600_000})
+    Store(ddb, STAGE).save_run({"checkpoint_ms": now_ms() + 10 * 3_600_000}, f"checkpoint:{ROOT}")
     assert make(s3, ddb).run(INCREMENTAL)["events_selected"] == 0
     stats = make(s3, ddb).run(SWEEP)
     assert (stats["events_selected"], stats["events_written"]) == (1, 1)  # the rejected mis-filed JSON is not retried
@@ -213,7 +215,7 @@ def test_reprocess_one_day_keeps_the_checkpoint(s3, ddb):
     first = make(s3, ddb).run()
     stats = make(s3, ddb).run(REPROCESS, device=DEV, dt="2026-10-02")
     assert (stats["events_written"], stats["csv_days"]) == (1, 0) and "checkpoint_ms" not in stats
-    assert Store(ddb, STAGE).checkpoint_ms() == first["checkpoint_ms"]
+    assert Store(ddb, STAGE).checkpoint_ms(f"checkpoint:{ROOT}") == first["checkpoint_ms"]
 
 
 def test_concurrent_run_is_skipped(s3, ddb):
