@@ -4,7 +4,7 @@ import time
 import pytest
 
 from patrol import issues as I
-from patrol.pipeline import INCREMENTAL, REPROCESS, SWEEP, Config, Pipeline
+from patrol.pipeline import INCREMENTAL, REPROCESS, SWEEP, Config, LeaseLost, Pipeline
 from patrol.schema import table_names
 from patrol.store import Store, from_ddb
 from patrol.tests.conftest import BUCKET, STAGE
@@ -82,11 +82,15 @@ def test_rerun_and_sweep_are_idempotent(s3, ddb):
     upload(s3, phone_sim_objects(ROOT))
     make(s3, ddb).run()
     before = {t: dump(ddb, t) for t in ("events", "device_day", "devices", "quarantine")}
-    again = make(s3, ddb).run()  # everything is inside the 1 h overlap: fully re-processed
-    assert again["events_written"] == 6 and again["media_checked"] == 0  # media checks reused by ETag
+    again = make(s3, ddb).run()  # everything is inside the 1 h overlap: revisited, nothing changed
+    assert (again["events_selected"], again["events_unchanged"], again["events_written"]) == (7, 7, 0)
+    assert (again["csv_days_unchanged"], again["csv_days"]) == (1, 0)
     assert {t: dump(ddb, t) for t in before} == before
     sweep = make(s3, ddb).run(SWEEP)
     assert (sweep["events_selected"], sweep["csv_days_selected"], sweep["events_written"]) == (0, 0, 0)
+    assert {t: dump(ddb, t) for t in before} == before
+    forced = make(s3, ddb).run(REPROCESS)  # rewrites everything, reusing the media checks by ETag
+    assert (forced["events_written"], forced["events_rejected"], forced["media_checked"], forced["csv_days"]) == (6, 1, 0, 1)
     assert {t: dump(ddb, t) for t in before} == before
 
 
@@ -233,7 +237,24 @@ def test_a_failing_object_does_not_stop_the_batch_and_is_retried(s3, ddb):
     assert (stats["status"], stats["failed"], stats["events_written"]) == ("partial", 1, 5)
     bad_lm = next(o["LastModified"] for o in s3.list_objects_v2(Bucket=BUCKET, Prefix=bad)["Contents"])
     assert stats["checkpoint_ms"] < bad_lm.timestamp() * 1000  # held back so the next run retries it
-    assert make(s3, ddb).run()["events_written"] == 6
+    retry = make(s3, ddb).run()
+    assert (retry["status"], retry["events_written"], retry["events_unchanged"]) == ("ok", 1, 6)
+
+
+def test_long_run_renews_its_lease_and_stops_if_it_is_lost(s3, ddb):
+    upload(s3, phone_sim_objects(ROOT))
+    t = [now_ms()]
+
+    def ticking():  # every clock read advances 1 s; the lease lasts 3 s
+        t[0] += 1000
+        return t[0]
+
+    assert make(s3, ddb, clock=ticking, lease_ms=3000).run()["status"] == "ok"
+    p = make(s3, ddb, clock=ticking, lease_ms=3000)
+    real, calls = p.store.acquire_lease, []
+    p.store.acquire_lease = lambda *a: (calls.append(a) or len(calls) == 1) and real(*a)
+    with pytest.raises(LeaseLost):
+        p.run(REPROCESS)
 
 
 def test_dry_run_writes_nothing(s3, ddb):

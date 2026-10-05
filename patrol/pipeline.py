@@ -61,9 +61,14 @@ DEVICE_ATTRS = (
 _MEDIA_ISSUE = {"missing": I.MEDIA_MISSING, "unreadable": I.MEDIA_UNREADABLE, "mismatch": I.MEDIA_MISMATCH}
 # reported on every run (zeros included) so logs and metrics always have the same shape
 STAT_KEYS = (
-    "listed", "events_selected", "csv_days_selected", "events_written", "events_rejected", "media_checked",
-    "csv_days", "csv_rows", "quarantined", "resolved", "orphans", "unrecognized", "failed",
+    "listed", "events_selected", "csv_days_selected", "events_written", "events_unchanged", "events_rejected",
+    "media_checked", "csv_days", "csv_days_unchanged", "csv_rows", "quarantined", "resolved", "orphans",
+    "unrecognized", "failed",
 )
+
+
+class LeaseLost(RuntimeError):
+    """Another run took over the lease (this run stalled past its TTL): stop before writing more."""
 
 
 @dataclass
@@ -116,20 +121,32 @@ class Pipeline:
         self.clock = clock
         self.stats = Counter()
         self._quarantine = {}
+        self._owner = None
+        self._lease_renewed_ms = 0
 
     # ================================================================ run
     def run(self, mode: str = INCREMENTAL, device: Optional[str] = None, dt: Optional[str] = None) -> dict:
         if mode not in (INCREMENTAL, SWEEP, REPROCESS):
             raise ValueError(f"unknown mode {mode!r}")
         started = self.clock()
-        owner = f"{socket.gethostname()}:{os.getpid()}:{started}"
-        if not self.store.acquire_lease(owner, started, self.cfg.lease_ms):
+        self._owner = f"{socket.gethostname()}:{os.getpid()}:{started}"
+        if not self.store.acquire_lease(self._owner, started, self.cfg.lease_ms):
             log.warning("another run holds the lease; exiting")
             return {"status": "skipped", "reason": "lease held by another run"}
+        self._lease_renewed_ms = started
         try:
             return self._run(mode, device, dt, started)
         finally:
-            self.store.release_lease(owner)
+            self.store.release_lease(self._owner)
+
+    def _heartbeat(self) -> None:
+        """Renew the lease well before it expires so a long backfill keeps exclusive access."""
+        now = self.clock()
+        if now - self._lease_renewed_ms < self.cfg.lease_ms // 3:
+            return
+        if not self.store.acquire_lease(self._owner, now, self.cfg.lease_ms):
+            raise LeaseLost("lease taken over by another run")
+        self._lease_renewed_ms = now
 
     def _run(self, mode, device, dt, started) -> dict:
         self.stats = Counter(dict.fromkeys(STAT_KEYS, 0))
@@ -143,10 +160,11 @@ class Pipeline:
         failed_ms = []
         touched = set()
         for unit in sorted(units, key=lambda u: (u.device, u.dt, u.stem)):
+            self._heartbeat()
             try:
-                day = self._process_event(unit)
-            except ToolMissing:
-                raise  # a broken deployment, not a data problem: fail the run loudly
+                day = self._process_event(unit, force=mode == REPROCESS)
+            except (ToolMissing, LeaseLost):
+                raise  # a broken deployment or a lost lease, not a data problem: fail the run loudly
             except Exception:  # noqa: BLE001 - one bad unit must never stop the batch
                 log.exception("event %s/%s/%s failed", unit.device, unit.dt, unit.stem)
                 self.stats["failed"] += 1
@@ -159,8 +177,14 @@ class Pipeline:
         self._report_unrecognized(listing, mode, previous_cp)
 
         for day in sorted(days | {d for d in touched if d in listing.csv_days}):
+            self._heartbeat()
+            if mode != REPROCESS and day not in touched and self.store.csv_parts_of(*day) == _part_list(listing.csv_days[day]):
+                self.stats["csv_days_unchanged"] += 1  # same parts as last time and no new events: nothing to redo
+                continue
             try:
                 self._process_csv_day(day, listing.csv_days[day])
+            except LeaseLost:
+                raise
             except Exception:  # noqa: BLE001
                 log.exception("csv day %s/%s failed", *day)
                 self.stats["failed"] += 1
@@ -246,15 +270,17 @@ class Pipeline:
 
     def _event_changed(self, unit: EventUnit, stored: Optional[dict]) -> bool:
         if stored is None:
-            q = self._quarantine.get(unit.json.key)
-            rejected_before = q and q.get("status") == "open" and q.get("severity") == ERROR and q.get("etag") == unit.json.etag
-            return not rejected_before
+            return not _rejected_before(self._quarantine.get(unit.json.key), unit.json.etag)
         media_etag = unit.media.etag if unit.media else None
         return stored.get("json_etag") != unit.json.etag or stored.get("media_etag") != media_etag
 
     # ================================================================ events
-    def _process_event(self, unit: EventUnit) -> Optional[tuple]:
+    def _process_event(self, unit: EventUnit, force: bool = False) -> Optional[tuple]:
+        """Upsert one event. Returns its (device, dt) if anything changed, else None."""
         now = self.clock()
+        if not force and _rejected_before(self._quarantine.get(unit.json.key), unit.json.etag):
+            self.stats["events_unchanged"] += 1  # same invalid JSON as last time: still in quarantine
+            return None
         pk = parse_key(unit.json.key, self.cfg.root)
         try:
             event, issues = parse_sidecar(self._get(unit.json.key), pk)
@@ -263,9 +289,17 @@ class Pipeline:
             self.stats["events_rejected"] += 1
             return None
 
+        key = {"pk": f"{unit.device}#{unit.dt}", "sk": f"{event['timestamp_ms']:013d}#{event['event_id']}"}
+        stored = self.store.get_event(key["pk"], key["sk"])
+        media_etag = unit.media.etag if unit.media else None
+        if (not force and stored and stored.get("json_etag") == unit.json.etag and stored.get("media_etag") == media_etag
+                and stored.get("pipeline_version") == PIPELINE_VERSION):
+            # same bytes as last time (incremental runs revisit the 1 h overlap): no write, no CSV re-join
+            self.stats["events_unchanged"] += 1
+            return None
+
         item = {
-            "pk": f"{unit.device}#{unit.dt}",
-            "sk": f"{event['timestamp_ms']:013d}#{event['event_id']}",
+            **key,
             **event,
             "s3_json_key": unit.json.key,
             "json_etag": unit.json.etag,
@@ -284,7 +318,7 @@ class Pipeline:
             check = {"status": "missing", "detail": "the JSON arrived but its media did not (failed upload?)"}
         else:
             item.update(media_etag=unit.media.etag, media_size=unit.media.size)
-            check = self._reusable_media_check(item, unit) or self._check_media(unit, event)
+            check = _reusable_media_check(stored, unit) or self._check_media(unit, event)
         item["media_status"] = check["status"]
         item["media_check"] = check
         if check["status"] in _MEDIA_ISSUE:
@@ -297,14 +331,6 @@ class Pipeline:
         if unit.media:  # the media may have been reported as an orphan before its JSON arrived
             self._set_quarantine(unit.media.key, [], unit.device, unit.dt, unit.media.etag)
         return unit.device, unit.dt
-
-    def _reusable_media_check(self, item: dict, unit: EventUnit) -> Optional[dict]:
-        """Skip re-downloading media that was already checked with this ETag and pipeline version."""
-        stored = self.store.get_event(item["pk"], item["sk"])
-        if (stored and stored.get("media_etag") == unit.media.etag and stored.get("pipeline_version") == PIPELINE_VERSION
-                and stored.get("media_status") in ("ok", "mismatch", "unreadable") and stored.get("media_check")):
-            return stored["media_check"]
-        return None
 
     def _check_media(self, unit: EventUnit, event: dict) -> dict:
         self.stats["media_checked"] += 1
@@ -449,3 +475,15 @@ class Pipeline:
 
 def _part_list(parts: list) -> list:
     return [{"offset": p.offset, "size": p.size, "etag": p.etag} for p in sorted(parts, key=lambda p: p.offset)]
+
+
+def _rejected_before(q: Optional[dict], etag: str) -> bool:
+    return bool(q and q.get("status") == "open" and q.get("severity") == ERROR and q.get("etag") == etag)
+
+
+def _reusable_media_check(stored: Optional[dict], unit: EventUnit) -> Optional[dict]:
+    """A media check done earlier for the same media ETag and pipeline version (avoids re-downloading clips)."""
+    if (stored and stored.get("media_etag") == unit.media.etag and stored.get("pipeline_version") == PIPELINE_VERSION
+            and stored.get("media_status") in ("ok", "mismatch", "unreadable") and stored.get("media_check")):
+        return stored["media_check"]
+    return None

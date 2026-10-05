@@ -157,6 +157,10 @@ class Store:
     def device_days(self, device: str) -> list:
         return self._paged(self.device_day.query, KeyConditionExpression=Key("device").eq(device))
 
+    def csv_parts_of(self, device: str, dt: str) -> Optional[list]:
+        item = self.device_day.get_item(Key={"device": device, "dt": dt}, **_projection("csv_part_list")).get("Item")
+        return from_ddb(item).get("csv_part_list") if item else None
+
     def csv_part_index(self) -> dict:
         """(device, dt) -> stored csv_part_list, for the sweep."""
         rows = self._paged(self.device_day.scan, **_projection("device", "dt", "csv_part_list"))
