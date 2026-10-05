@@ -1,0 +1,11 @@
+# the image only needs the runtime package
+_local/
+.venv/
+**/__pycache__/
+.pytest_cache/
+tests/
+tools/
+infra/
+Dockerfile
+.dockerignore
+.gitignore

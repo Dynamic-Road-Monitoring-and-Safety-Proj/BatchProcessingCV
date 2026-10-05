@@ -1,0 +1,365 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  AI Patrol ingest (BatchProcessingCV/patrol): DynamoDB tables, container registry, IAM roles,
+  ECS Fargate task and EventBridge schedules for one stage. Tables mirror patrol/schema.py.
+  Nothing here runs or costs money while idle; no NAT gateway, load balancer or EC2.
+
+Parameters:
+  Stage:
+    Type: String
+    AllowedValues: [dev, prod]
+  ImageTag:
+    Type: String
+    Description: Tag of the job image in this stage's ECR repository (git short SHA).
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+  SubnetIds:
+    Type: List<AWS::EC2::Subnet::Id>
+    Description: Public subnets. The task gets a public IP to reach AWS APIs, so no NAT gateway is needed.
+  Bucket:
+    Type: String
+    Default: rdcm.s3
+  ScheduleState:
+    Type: String
+    Default: DISABLED
+    AllowedValues: [ENABLED, DISABLED]
+  IncrementalExpression:
+    Type: String
+    Default: rate(15 minutes)
+  SweepExpression:
+    Type: String
+    Default: cron(0 3 * * ? *)
+    Description: Nightly full sweep, in Asia/Kolkata time.
+  TaskCpu:
+    Type: String
+    Default: "512"
+  TaskMemory:
+    Type: String
+    Default: "2048"
+  LogRetentionDays:
+    Type: Number
+    Default: 14
+
+Conditions:
+  IsProd: !Equals [!Ref Stage, prod]
+
+Resources:
+  # ---------------------------------------------------------------- DynamoDB (on-demand)
+  EventsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub patrol-${Stage}-events
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - {AttributeName: pk, AttributeType: S}
+        - {AttributeName: sk, AttributeType: S}
+        - {AttributeName: dt, AttributeType: S}
+        - {AttributeName: timestamp_ms, AttributeType: N}
+      KeySchema:
+        - {AttributeName: pk, KeyType: HASH}
+        - {AttributeName: sk, KeyType: RANGE}
+      GlobalSecondaryIndexes:
+        - IndexName: ByDay
+          KeySchema:
+            - {AttributeName: dt, KeyType: HASH}
+            - {AttributeName: timestamp_ms, KeyType: RANGE}
+          Projection: {ProjectionType: ALL}
+      PointInTimeRecoverySpecification: {PointInTimeRecoveryEnabled: !If [IsProd, true, false]}
+      DeletionProtectionEnabled: !If [IsProd, true, false]
+
+  DeviceDayTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub patrol-${Stage}-device-day
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - {AttributeName: device, AttributeType: S}
+        - {AttributeName: dt, AttributeType: S}
+      KeySchema:
+        - {AttributeName: device, KeyType: HASH}
+        - {AttributeName: dt, KeyType: RANGE}
+      PointInTimeRecoverySpecification: {PointInTimeRecoveryEnabled: !If [IsProd, true, false]}
+      DeletionProtectionEnabled: !If [IsProd, true, false]
+
+  DevicesTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub patrol-${Stage}-devices
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - {AttributeName: device, AttributeType: S}
+      KeySchema:
+        - {AttributeName: device, KeyType: HASH}
+      DeletionProtectionEnabled: !If [IsProd, true, false]
+
+  IngestStateTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub patrol-${Stage}-ingest-state
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - {AttributeName: scope, AttributeType: S}
+      KeySchema:
+        - {AttributeName: scope, KeyType: HASH}
+      DeletionProtectionEnabled: !If [IsProd, true, false]
+
+  QuarantineTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub patrol-${Stage}-quarantine
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - {AttributeName: s3_key, AttributeType: S}
+      KeySchema:
+        - {AttributeName: s3_key, KeyType: HASH}
+      TimeToLiveSpecification: {AttributeName: expires_at, Enabled: true}
+      DeletionProtectionEnabled: !If [IsProd, true, false]
+
+  # ---------------------------------------------------------------- image + logs
+  Repository:
+    Type: AWS::ECR::Repository
+    Properties:
+      RepositoryName: !Sub patrol-${Stage}-pipeline
+      EmptyOnDelete: !If [IsProd, false, true]
+      ImageScanningConfiguration: {ScanOnPush: true}
+      LifecyclePolicy:
+        LifecyclePolicyText: >-
+          {"rules":[{"rulePriority":1,"description":"keep the last 5 images",
+          "selection":{"tagStatus":"any","countType":"imageCountMoreThan","countNumber":5},
+          "action":{"type":"expire"}}]}
+
+  LogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /patrol/${Stage}
+      RetentionInDays: !Ref LogRetentionDays
+
+  # ---------------------------------------------------------------- IAM
+  # The job's own role (not the presign Lambda's): read-only S3 on the in-scope prefixes,
+  # read/write on this stage's tables only. No S3 write or delete, ever.
+  TaskRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub patrol-${Stage}-task
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: {Service: ecs-tasks.amazonaws.com}
+            Action: sts:AssumeRole
+            Condition:
+              ArnLike: {aws:SourceArn: !Sub "arn:aws:ecs:${AWS::Region}:${AWS::AccountId}:*"}
+              StringEquals: {aws:SourceAccount: !Ref AWS::AccountId}
+      Policies:
+        - PolicyName: read-uploads-write-own-tables
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: ListInScopePrefixes
+                Effect: Allow
+                Action: s3:ListBucket
+                Resource: !Sub arn:aws:s3:::${Bucket}
+                Condition:
+                  StringLike:
+                    s3:prefix: !If
+                      - IsProd
+                      - ["patrol/*", "csv/*"]
+                      - ["patrol/*", "csv/*", "_pipeline_test/*"]
+              - Sid: ReadInScopeObjects
+                Effect: Allow
+                Action: s3:GetObject
+                Resource: !If
+                  - IsProd
+                  - [!Sub "arn:aws:s3:::${Bucket}/patrol/*", !Sub "arn:aws:s3:::${Bucket}/csv/*"]
+                  - [!Sub "arn:aws:s3:::${Bucket}/patrol/*", !Sub "arn:aws:s3:::${Bucket}/csv/*",
+                     !Sub "arn:aws:s3:::${Bucket}/_pipeline_test/*"]
+              - Sid: OwnTablesOnly
+                Effect: Allow
+                Action: [dynamodb:GetItem, dynamodb:UpdateItem, dynamodb:Query, dynamodb:Scan]
+                Resource:
+                  - !GetAtt EventsTable.Arn
+                  - !Sub "${EventsTable.Arn}/index/*"
+                  - !GetAtt DeviceDayTable.Arn
+                  - !GetAtt DevicesTable.Arn
+                  - !GetAtt IngestStateTable.Arn
+                  - !GetAtt QuarantineTable.Arn
+
+  # Used by ECS itself to pull the image and write logs.
+  ExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub patrol-${Stage}-exec
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: {Service: ecs-tasks.amazonaws.com}
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy
+
+  # Lets EventBridge Scheduler start the task, nothing else.
+  SchedulerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub patrol-${Stage}-scheduler
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: {Service: scheduler.amazonaws.com}
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals: {aws:SourceAccount: !Ref AWS::AccountId}
+      Policies:
+        - PolicyName: run-patrol-task
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: ecs:RunTask
+                Resource:
+                  - !Sub "arn:aws:ecs:${AWS::Region}:${AWS::AccountId}:task-definition/patrol-${Stage}:*"
+                  - !Sub "arn:aws:ecs:${AWS::Region}:${AWS::AccountId}:task-definition/patrol-${Stage}-sweep:*"
+                Condition:
+                  ArnLike: {ecs:cluster: !GetAtt Cluster.Arn}
+              - Effect: Allow
+                Action: iam:PassRole
+                Resource: [!GetAtt TaskRole.Arn, !GetAtt ExecutionRole.Arn]
+                Condition:
+                  StringLike: {iam:PassedToService: ecs-tasks.amazonaws.com}
+
+  # ---------------------------------------------------------------- compute
+  Cluster:
+    Type: AWS::ECS::Cluster
+    Properties:
+      ClusterName: !Sub patrol-${Stage}
+      CapacityProviders: [FARGATE]
+      ClusterSettings:
+        - {Name: containerInsights, Value: disabled}  # Container Insights is billed per metric
+
+  TaskSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupName: !Sub patrol-${Stage}-task
+      GroupDescription: patrol job - no inbound; outbound HTTPS to AWS APIs only
+      VpcId: !Ref VpcId
+      SecurityGroupEgress:
+        - {IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0}
+
+  TaskDefinition:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      Family: !Sub patrol-${Stage}
+      RequiresCompatibilities: [FARGATE]
+      NetworkMode: awsvpc
+      Cpu: !Ref TaskCpu
+      Memory: !Ref TaskMemory
+      RuntimePlatform: {OperatingSystemFamily: LINUX, CpuArchitecture: ARM64}
+      ExecutionRoleArn: !GetAtt ExecutionRole.Arn
+      TaskRoleArn: !GetAtt TaskRole.Arn
+      ContainerDefinitions:
+        - Name: patrol
+          Image: !Sub "${Repository.RepositoryUri}:${ImageTag}"
+          Essential: true
+          Environment:
+            - {Name: PATROL_STAGE, Value: !Ref Stage}
+            - {Name: PATROL_BUCKET, Value: !Ref Bucket}
+            - {Name: PATROL_MODE, Value: incremental}
+            - {Name: AWS_REGION, Value: !Ref AWS::Region}
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref LogGroup
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: incremental
+
+  SweepTaskDefinition:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      Family: !Sub patrol-${Stage}-sweep
+      RequiresCompatibilities: [FARGATE]
+      NetworkMode: awsvpc
+      Cpu: !Ref TaskCpu
+      Memory: !Ref TaskMemory
+      RuntimePlatform: {OperatingSystemFamily: LINUX, CpuArchitecture: ARM64}
+      ExecutionRoleArn: !GetAtt ExecutionRole.Arn
+      TaskRoleArn: !GetAtt TaskRole.Arn
+      ContainerDefinitions:
+        - Name: patrol
+          Image: !Sub "${Repository.RepositoryUri}:${ImageTag}"
+          Essential: true
+          Environment:
+            - {Name: PATROL_STAGE, Value: !Ref Stage}
+            - {Name: PATROL_BUCKET, Value: !Ref Bucket}
+            - {Name: PATROL_MODE, Value: sweep}
+            - {Name: AWS_REGION, Value: !Ref AWS::Region}
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref LogGroup
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: sweep
+
+  # ---------------------------------------------------------------- schedules (DISABLED unless ScheduleState=ENABLED)
+  IncrementalSchedule:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      Name: !Sub patrol-${Stage}-incremental
+      Description: Ingest whatever is new in S3 since the last checkpoint.
+      ScheduleExpression: !Ref IncrementalExpression
+      ScheduleExpressionTimezone: Asia/Kolkata
+      State: !Ref ScheduleState
+      FlexibleTimeWindow: {Mode: "OFF"}
+      Target:
+        Arn: !GetAtt Cluster.Arn
+        RoleArn: !GetAtt SchedulerRole.Arn
+        RetryPolicy: {MaximumRetryAttempts: 0}  # the next run retries anyway
+        EcsParameters:
+          TaskDefinitionArn: !Ref TaskDefinition
+          LaunchType: FARGATE
+          TaskCount: 1
+          NetworkConfiguration:
+            AwsvpcConfiguration:
+              Subnets: !Ref SubnetIds
+              SecurityGroups: [!Ref TaskSecurityGroup]
+              AssignPublicIp: ENABLED
+
+  SweepSchedule:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      Name: !Sub patrol-${Stage}-sweep
+      Description: Nightly safety net - diff all of S3 against DynamoDB, report orphans.
+      ScheduleExpression: !Ref SweepExpression
+      ScheduleExpressionTimezone: Asia/Kolkata
+      State: !Ref ScheduleState
+      FlexibleTimeWindow: {Mode: "OFF"}
+      Target:
+        Arn: !GetAtt Cluster.Arn
+        RoleArn: !GetAtt SchedulerRole.Arn
+        RetryPolicy: {MaximumRetryAttempts: 0}
+        EcsParameters:
+          TaskDefinitionArn: !Ref SweepTaskDefinition
+          LaunchType: FARGATE
+          TaskCount: 1
+          NetworkConfiguration:
+            AwsvpcConfiguration:
+              Subnets: !Ref SubnetIds
+              SecurityGroups: [!Ref TaskSecurityGroup]
+              AssignPublicIp: ENABLED
+
+Outputs:
+  RepositoryUri:
+    Value: !GetAtt Repository.RepositoryUri
+  ClusterName:
+    Value: !Ref Cluster
+  TaskDefinition:
+    Value: !Ref TaskDefinition
+  SweepTaskDefinition:
+    Value: !Ref SweepTaskDefinition
+  TaskSecurityGroup:
+    Value: !Ref TaskSecurityGroup
+  Subnets:
+    Value: !Join [",", !Ref SubnetIds]
+  LogGroup:
+    Value: !Ref LogGroup
