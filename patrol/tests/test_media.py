@@ -19,8 +19,9 @@ def test_probe_real_clip(real_mp4, tmp_path):
 def test_phone_sim_fake_clip_is_unreadable(tmp_path):
     path = tmp_path / "fake.mp4"
     path.write_bytes(FAKE_MP4)
-    with pytest.raises(MediaError):
+    with pytest.raises(MediaError) as e:
         probe_clip(str(path))
+    assert str(tmp_path) not in str(e.value)  # stable message: no temp paths in the quarantine
 
 
 def test_missing_ffprobe_is_not_blamed_on_the_media(tmp_path):

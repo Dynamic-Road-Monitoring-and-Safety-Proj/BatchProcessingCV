@@ -69,7 +69,8 @@ def probe_clip(path: str, ffprobe: str = "ffprobe", timeout: int = 60) -> dict:
     except subprocess.TimeoutExpired:
         raise MediaError(f"ffprobe timed out after {timeout}s")
     if out.returncode != 0:
-        msg = out.stderr.decode("utf-8", "replace").strip().splitlines()
+        # drop the (temporary) file path so the message is stable across runs
+        msg = out.stderr.decode("utf-8", "replace").replace(f"{path}: ", "").strip().splitlines()
         raise MediaError(msg[-1][:300] if msg else f"ffprobe exited {out.returncode}")
     try:
         return parse_probe(json.loads(out.stdout or b"{}"))
