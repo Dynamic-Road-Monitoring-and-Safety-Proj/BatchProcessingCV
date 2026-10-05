@@ -85,6 +85,17 @@ Every option can come from the environment (`PATROL_STAGE`, `PATROL_MODE`, `PATR
 `AWS_REGION`). The command prints one JSON summary line and exits 1 if any object failed. `--stage prod`
 refuses a test root.
 
+## What the real data looks like (dev run, 2026-10-05)
+
+- `csv/dt=` holds three header generations, all handled: current (`...,BatteryTempC,ThermalStatus,TimestampMs`),
+  September 2026 (no `TimestampMs`), March-May 2026 (no battery/thermal/`TimestampMs`). Files without
+  `TimestampMs` use the IST `Time` fallback for every row (`csv_rows_time_fallback`).
+- Sampling differs by phone: about 21 rows/s on the current test phone, about 200 rows/s on device `96eed94b...`.
+  A busy day-file is ~1.2 M rows / 93 MB. The whole backlog (4.3 M rows, 338 MB) took 52 s on 0.5 vCPU / 2 GB.
+- `Pothole=1` rates on old files range from 0-7% on most days to 21-75% on a few (2026-03-09/10/12, 2026-09-15).
+  These look like an older trigger rule or bench tests, so pothole-flag counts from files without `TimestampMs`
+  should not be compared with current ones (`csv_header` tells them apart).
+
 ## Known limitations
 
 - Events within 2 s of IST midnight only join rows from their own day's CSV; the rows just past
