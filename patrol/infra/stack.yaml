@@ -1,8 +1,9 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Description: >-
   AI Patrol ingest (BatchProcessingCV/patrol): DynamoDB tables, container registry, IAM roles,
-  ECS Fargate task and EventBridge schedules for one stage. Tables mirror patrol/schema.py.
-  Nothing here runs or costs money while idle; no NAT gateway, load balancer or EC2.
+  the ECS Fargate ingest task, the read-only dashboard API and the manual "process uploads" trigger
+  for one stage. Tables mirror patrol/schema.py. There is no schedule: runs start only from the
+  trigger (or by hand). Nothing here costs money while idle; no NAT gateway, load balancer or EC2.
 
 Parameters:
   Stage:
@@ -19,17 +20,17 @@ Parameters:
   Bucket:
     Type: String
     Default: rdcm.s3
-  ScheduleState:
+  CreateFunctions:
     Type: String
-    Default: DISABLED
-    AllowedValues: [ENABLED, DISABLED]
-  IncrementalExpression:
-    Type: String
-    Default: rate(15 minutes)
-  SweepExpression:
-    Type: String
-    Default: cron(0 3 * * ? *)
-    Description: Nightly full sweep, in Asia/Kolkata time.
+    Default: "true"
+    AllowedValues: ["true", "false"]
+    Description: >-
+      false only on the very first deploy of a stage. Lambda needs the image to exist in the new
+      repository before the API/trigger functions can be created; push the image, then deploy with true.
+  TriggerCooldownSeconds:
+    Type: Number
+    Default: 300
+    Description: Minimum time between two runs started from the dashboard button.
   TaskCpu:
     Type: String
     Default: "512"
@@ -46,6 +47,7 @@ Parameters:
 
 Conditions:
   IsProd: !Equals [!Ref Stage, prod]
+  WithFunctions: !Equals [!Ref CreateFunctions, "true"]
 
 Resources:
   # ---------------------------------------------------------------- DynamoDB (on-demand)
@@ -129,12 +131,15 @@ Resources:
       RepositoryPolicyText:
         Version: "2012-10-17"
         Statement:
-          - Sid: ApiLambdaPull  # the dashboard API runs from this same image
+          - Sid: LambdaPull  # the dashboard API and the trigger run from this same image
             Effect: Allow
             Principal: {Service: lambda.amazonaws.com}
             Action: [ecr:BatchGetImage, ecr:GetDownloadUrlForLayer]
             Condition:
-              StringLike: {aws:sourceArn: !Sub "arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:patrol-${Stage}-api"}
+              StringLike:
+                aws:sourceArn:
+                  - !Sub "arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:patrol-${Stage}-api"
+                  - !Sub "arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:patrol-${Stage}-trigger"
       LifecyclePolicy:
         LifecyclePolicyText: >-
           {"rules":[{"rulePriority":1,"description":"keep the last 5 images",
@@ -211,37 +216,6 @@ Resources:
       ManagedPolicyArns:
         - arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy
 
-  # Lets EventBridge Scheduler start the task, nothing else.
-  SchedulerRole:
-    Type: AWS::IAM::Role
-    Properties:
-      RoleName: !Sub patrol-${Stage}-scheduler
-      AssumeRolePolicyDocument:
-        Version: "2012-10-17"
-        Statement:
-          - Effect: Allow
-            Principal: {Service: scheduler.amazonaws.com}
-            Action: sts:AssumeRole
-            Condition:
-              StringEquals: {aws:SourceAccount: !Ref AWS::AccountId}
-      Policies:
-        - PolicyName: run-patrol-task
-          PolicyDocument:
-            Version: "2012-10-17"
-            Statement:
-              - Effect: Allow
-                Action: ecs:RunTask
-                Resource:
-                  - !Sub "arn:aws:ecs:${AWS::Region}:${AWS::AccountId}:task-definition/patrol-${Stage}:*"
-                  - !Sub "arn:aws:ecs:${AWS::Region}:${AWS::AccountId}:task-definition/patrol-${Stage}-sweep:*"
-                Condition:
-                  ArnLike: {ecs:cluster: !GetAtt Cluster.Arn}
-              - Effect: Allow
-                Action: iam:PassRole
-                Resource: [!GetAtt TaskRole.Arn, !GetAtt ExecutionRole.Arn]
-                Condition:
-                  StringLike: {iam:PassedToService: ecs-tasks.amazonaws.com}
-
   # ---------------------------------------------------------------- compute
   Cluster:
     Type: AWS::ECS::Cluster
@@ -314,53 +288,6 @@ Resources:
               awslogs-region: !Ref AWS::Region
               awslogs-stream-prefix: sweep
 
-  # ---------------------------------------------------------------- schedules (DISABLED unless ScheduleState=ENABLED)
-  IncrementalSchedule:
-    Type: AWS::Scheduler::Schedule
-    Properties:
-      Name: !Sub patrol-${Stage}-incremental
-      Description: Ingest whatever is new in S3 since the last checkpoint.
-      ScheduleExpression: !Ref IncrementalExpression
-      ScheduleExpressionTimezone: Asia/Kolkata
-      State: !Ref ScheduleState
-      FlexibleTimeWindow: {Mode: "OFF"}
-      Target:
-        Arn: !GetAtt Cluster.Arn
-        RoleArn: !GetAtt SchedulerRole.Arn
-        RetryPolicy: {MaximumRetryAttempts: 0}  # the next run retries anyway
-        EcsParameters:
-          TaskDefinitionArn: !Ref TaskDefinition
-          LaunchType: FARGATE
-          TaskCount: 1
-          NetworkConfiguration:
-            AwsvpcConfiguration:
-              Subnets: !Ref SubnetIds
-              SecurityGroups: [!Ref TaskSecurityGroup]
-              AssignPublicIp: ENABLED
-
-  SweepSchedule:
-    Type: AWS::Scheduler::Schedule
-    Properties:
-      Name: !Sub patrol-${Stage}-sweep
-      Description: Nightly safety net - diff all of S3 against DynamoDB, report orphans.
-      ScheduleExpression: !Ref SweepExpression
-      ScheduleExpressionTimezone: Asia/Kolkata
-      State: !Ref ScheduleState
-      FlexibleTimeWindow: {Mode: "OFF"}
-      Target:
-        Arn: !GetAtt Cluster.Arn
-        RoleArn: !GetAtt SchedulerRole.Arn
-        RetryPolicy: {MaximumRetryAttempts: 0}
-        EcsParameters:
-          TaskDefinitionArn: !Ref SweepTaskDefinition
-          LaunchType: FARGATE
-          TaskCount: 1
-          NetworkConfiguration:
-            AwsvpcConfiguration:
-              Subnets: !Ref SubnetIds
-              SecurityGroups: [!Ref TaskSecurityGroup]
-              AssignPublicIp: ENABLED
-
   # ---------------------------------------------------------------- dashboard API (read-only Lambda)
   # Public by decision (2026-10-05): no login check. It only reads, and media links are 10-minute
   # presigned GETs for keys stored on events, never for a key the caller supplies.
@@ -406,6 +333,7 @@ Resources:
       RetentionInDays: !Ref LogRetentionDays
 
   ApiFunction:
+    Condition: WithFunctions
     Type: AWS::Lambda::Function
     DependsOn: ApiLogGroup
     Properties:
@@ -427,6 +355,7 @@ Resources:
           PATROL_BUCKET: !Ref Bucket
 
   ApiFunctionUrl:
+    Condition: WithFunctions
     Type: AWS::Lambda::Url
     Properties:
       TargetFunctionArn: !GetAtt ApiFunction.Arn
@@ -437,6 +366,7 @@ Resources:
         MaxAge: 86400
 
   ApiUrlPermission:
+    Condition: WithFunctions
     Type: AWS::Lambda::Permission
     Properties:
       FunctionName: !Ref ApiFunction
@@ -444,9 +374,109 @@ Resources:
       Principal: "*"
       FunctionUrlAuthType: NONE
 
+  # ---------------------------------------------------------------- manual trigger (no schedule)
+  # The dashboard's "Process uploads" button POSTs here to start one sweep run. Public like the API;
+  # the function refuses to start a run while one is in progress and allows one start per cooldown.
+  TriggerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub patrol-${Stage}-trigger
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: {Service: lambda.amazonaws.com}
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: start-one-ingest-run
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: RunIngestTask
+                Effect: Allow
+                Action: ecs:RunTask
+                Resource: !Sub "arn:aws:ecs:${AWS::Region}:${AWS::AccountId}:task-definition/patrol-${Stage}-sweep:*"
+                Condition:
+                  ArnEquals: {ecs:cluster: !GetAtt Cluster.Arn}
+              - Sid: SeeRunningTasks
+                Effect: Allow
+                Action: ecs:ListTasks
+                Resource: "*"
+                Condition:
+                  ArnEquals: {ecs:cluster: !GetAtt Cluster.Arn}
+              - Sid: PassTaskRoles
+                Effect: Allow
+                Action: iam:PassRole
+                Resource: [!GetAtt TaskRole.Arn, !GetAtt ExecutionRole.Arn]
+                Condition:
+                  StringLike: {iam:PassedToService: ecs-tasks.amazonaws.com}
+              - Sid: CooldownAndLease
+                Effect: Allow
+                Action: [dynamodb:GetItem, dynamodb:UpdateItem]
+                Resource: !GetAtt IngestStateTable.Arn
+
+  TriggerLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/patrol-${Stage}-trigger
+      RetentionInDays: !Ref LogRetentionDays
+
+  TriggerFunction:
+    Condition: WithFunctions
+    Type: AWS::Lambda::Function
+    DependsOn: TriggerLogGroup
+    Properties:
+      FunctionName: !Sub patrol-${Stage}-trigger
+      Description: Starts one AI Patrol ingest run on demand (dashboard "Process uploads" button)
+      PackageType: Image
+      Code: {ImageUri: !Sub "${Repository.RepositoryUri}:${ImageTag}"}
+      ImageConfig:
+        EntryPoint: [python, -m, awslambdaric]
+        Command: [patrol.api.trigger.handler]
+        WorkingDirectory: /app
+      Architectures: [arm64]
+      MemorySize: 256
+      Timeout: 15
+      Role: !GetAtt TriggerRole.Arn
+      Environment:
+        Variables:
+          PATROL_STAGE: !Ref Stage
+          CLUSTER: !Ref Cluster
+          TASK_DEFINITION: !Ref SweepTaskDefinition
+          TASK_FAMILY: !Sub patrol-${Stage}-sweep
+          SUBNETS: !Join [",", !Ref SubnetIds]
+          SECURITY_GROUP: !Ref TaskSecurityGroup
+          TRIGGER_COOLDOWN_S: !Ref TriggerCooldownSeconds
+
+  TriggerFunctionUrl:
+    Condition: WithFunctions
+    Type: AWS::Lambda::Url
+    Properties:
+      TargetFunctionArn: !GetAtt TriggerFunction.Arn
+      AuthType: NONE
+      Cors:
+        AllowOrigins: !Ref AllowedOrigins
+        AllowMethods: [POST]
+        MaxAge: 86400
+
+  TriggerUrlPermission:
+    Condition: WithFunctions
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref TriggerFunction
+      Action: lambda:InvokeFunctionUrl
+      Principal: "*"
+      FunctionUrlAuthType: NONE
+
 Outputs:
   ApiUrl:
+    Condition: WithFunctions
     Value: !GetAtt ApiFunctionUrl.FunctionUrl
+  TriggerUrl:
+    Condition: WithFunctions
+    Value: !GetAtt TriggerFunctionUrl.FunctionUrl
   RepositoryUri:
     Value: !GetAtt Repository.RepositoryUri
   ClusterName:

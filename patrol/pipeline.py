@@ -1,8 +1,8 @@
 """One ingest run: discover what is new in S3, process it idempotently, upsert DynamoDB.
 
 Modes
-  incremental  objects with LastModified > checkpoint - overlap (the 15-30 min schedule)
-  sweep        everything, diffed against what DynamoDB already holds (the nightly safety net)
+  incremental  objects with LastModified > checkpoint - overlap
+  sweep        everything, diffed against what DynamoDB already holds (what the dashboard trigger runs)
   reprocess    unconditionally re-run the selected device and/or day (e.g. after a code change)
 
 Order inside a run: events -> CSV days (which attach sensor evidence to those events) ->

@@ -46,6 +46,7 @@ def test_devices_and_health(api):
     assert (device["device"], device["events_total"], device["csv_rows_total"]) == (DEV, 7, 600)
     code, body, _ = get(api, type="health")
     assert code == 200 and body["stage"] == STAGE and set(body["last_run"]) >= {"last_run_status", "last_run_finished_ms"}
+    assert body["running"] is False and body["last_trigger_ms"] is None  # the run released its lease
 
 
 def test_overview_totals_per_day(api):

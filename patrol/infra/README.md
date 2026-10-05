@@ -4,8 +4,9 @@ One CloudFormation stack per stage, `patrol-dev` and `patrol-prod`, from [`stack
 mirror `patrol/schema.py`; `tests/test_infra.py` fails if they drift or if the job role ever gains S3 write/delete.
 
 Nothing in the stack runs or costs money while idle: on-demand tables, a Fargate task that only exists while a
-run is in progress, schedules that stay `DISABLED` until `ScheduleState=ENABLED`. No NAT gateway, load balancer,
-EC2 instance or VPC endpoint. Tasks use the default VPC's public subnets with a public IP.
+run is in progress. **There is no schedule.** A run starts only when the dashboard's "Process uploads" button
+calls the trigger Lambda (or when someone starts one by hand). No NAT gateway, load balancer, EC2 instance or
+VPC endpoint. Tasks use the default VPC's public subnets with a public IP.
 
 | | dev | prod |
 |---|---|---|
@@ -25,17 +26,19 @@ out() { aws cloudformation describe-stacks --stack-name patrol-$STAGE --query "S
 
 ## First deploy
 
-The stack must exist before the image can be pushed (it creates the ECR repository). Schedules start disabled, so
-the not-yet-pushed tag is never used.
+Do it in three steps. The stack creates the ECR repository, but Lambda functions can only be created from an
+image that already exists, so the first pass skips them:
 
 ```bash
 aws cloudformation deploy --stack-name patrol-$STAGE --template-file patrol/infra/stack.yaml \
   --capabilities CAPABILITY_NAMED_IAM --tags project=patrol stage=$STAGE \
-  --parameter-overrides Stage=$STAGE ImageTag=$TAG VpcId=$VPC SubnetIds=$SUBNETS
+  --parameter-overrides Stage=$STAGE ImageTag=$TAG VpcId=$VPC SubnetIds=$SUBNETS CreateFunctions=false
 REPO=$(out RepositoryUri)
 docker build --platform linux/arm64 --provenance=false --sbom=false -f patrol/Dockerfile -t $REPO:$TAG patrol/
 aws ecr get-login-password | docker login --username AWS --password-stdin ${REPO%%/*}
 docker push $REPO:$TAG
+aws cloudformation deploy --stack-name patrol-$STAGE --template-file patrol/infra/stack.yaml \
+  --capabilities CAPABILITY_NAMED_IAM --parameter-overrides CreateFunctions=true
 ```
 
 If this is the account's first ECS cluster, the create can fail with *"Unable to assume the service linked role"*:
@@ -69,12 +72,20 @@ aws logs tail $(out LogGroup) --since 15m --follow
 
 Use `--task-definition $(out SweepTaskDefinition)` for a sweep, or `"command":["--mode","reprocess","--dt","2026-10-01"]`.
 
-## Turn the schedules on or off
+## Start a run from the trigger
+
+This is what the dashboard button does. It runs one **sweep**, which processes everything new or changed since
+the last run, however long ago that was:
 
 ```bash
-aws cloudformation deploy --stack-name patrol-$STAGE --template-file patrol/infra/stack.yaml \
-  --capabilities CAPABILITY_NAMED_IAM --parameter-overrides ScheduleState=ENABLED   # or DISABLED
+curl -s -X POST $(out TriggerUrl)
 ```
+
+- `202 started`: a task was started.
+- `409 already_running`: a run is in progress.
+- `429 cooldown`: one start per `TriggerCooldownSeconds` (default 300), so the public URL can't run up costs.
+
+The API's `?type=health` shows `running` and `last_run.last_run_finished_ms`.
 
 ## Tear down (dev only)
 
@@ -88,5 +99,5 @@ data. Prod tables have deletion protection, so the same command fails for prod u
 | Tables | $0 idle; about $0.7 per million writes |
 | ECR image (212 MB, last 5 kept) | about $0.02-0.10 / month |
 | One run (0.5 vCPU, 2 GB ARM, about 1-2 min incl. image pull) | about $0.001-0.002 |
-| Schedules enabled: every 15 min plus a nightly sweep | about $2-4 / month |
+| Worst case if the public trigger is spammed (one run per 5 min, all month) | about $4 / month |
 | Logs (14-day retention) | cents |

@@ -1,7 +1,7 @@
 """Command-line entry point: python -m patrol.run --stage dev [--mode sweep] [--root _pipeline_test/x/] ...
 
 Every option can also come from the environment (PATROL_STAGE, PATROL_MODE, PATROL_ROOT,
-PATROL_BUCKET, AWS_REGION) so the scheduled container needs no arguments.
+PATROL_BUCKET, AWS_REGION) so the container started by the trigger needs no arguments.
 Exit code: 0 = ok or skipped (another run active), 1 = some objects failed or the run crashed.
 """
 

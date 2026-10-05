@@ -93,16 +93,36 @@ def test_api_url_is_get_only_with_restricted_origins():
     assert fn["ImageConfig"]["Command"] == ["patrol.api.handler.handler"]
 
 
+def test_trigger_can_only_start_the_ingest_task():
+    statements = {s["Sid"]: s for s in RESOURCES["TriggerRole"]["Properties"]["Policies"][0]["PolicyDocument"]["Statement"]}
+    assert set(statements) == {"RunIngestTask", "SeeRunningTasks", "PassTaskRoles", "CooldownAndLease"}
+    assert statements["RunIngestTask"]["Action"] == "ecs:RunTask"
+    assert statements["RunIngestTask"]["Resource"]["!Sub"].endswith("task-definition/patrol-${Stage}-sweep:*")
+    assert statements["RunIngestTask"]["Condition"]["ArnEquals"]["ecs:cluster"] == {"!GetAtt": "Cluster.Arn"}
+    assert set(statements["CooldownAndLease"]["Action"]) == {"dynamodb:GetItem", "dynamodb:UpdateItem"}
+    assert statements["CooldownAndLease"]["Resource"] == {"!GetAtt": "IngestStateTable.Arn"}
+    url = RESOURCES["TriggerFunctionUrl"]["Properties"]
+    assert url["Cors"]["AllowMethods"] == ["POST"]
+    assert RESOURCES["TriggerFunction"]["Properties"]["ImageConfig"]["Command"] == ["patrol.api.trigger.handler"]
+
+
 def test_cost_and_safety_defaults():
-    params = CFN["Parameters"]
-    assert params["ScheduleState"]["Default"] == "DISABLED"  # nothing runs until explicitly enabled
+    kinds = {r["Type"] for r in RESOURCES.values()}
+    assert not kinds & {"AWS::Scheduler::Schedule", "AWS::Events::Rule"}  # runs start only from the trigger
     (cluster,) = _of_type("AWS::ECS::Cluster").values()
     assert {"Name": "containerInsights", "Value": "disabled"} in cluster["ClusterSettings"]
     for td in _of_type("AWS::ECS::TaskDefinition").values():
         assert td["RuntimePlatform"]["CpuArchitecture"] == "ARM64"
         env = {e["Name"]: e["Value"] for e in td["ContainerDefinitions"][0]["Environment"]}
         assert env["PATROL_STAGE"] == {"!Ref": "Stage"} and env["PATROL_MODE"] in ("incremental", "sweep")
-    kinds = {r["Type"] for r in RESOURCES.values()}
     assert not kinds & {"AWS::EC2::NatGateway", "AWS::EC2::Instance", "AWS::ElasticLoadBalancingV2::LoadBalancer", "AWS::EC2::VPCEndpoint"}
     (sg,) = _of_type("AWS::EC2::SecurityGroup").values()
     assert "SecurityGroupIngress" not in sg
+
+
+def test_lambda_functions_can_be_skipped_on_a_stages_first_deploy():
+    # Lambda needs the image to exist; a new stage's repository is empty until the first push
+    lambda_parts = {n for n, r in RESOURCES.items() if r["Type"].startswith("AWS::Lambda::")}
+    assert lambda_parts == {"ApiFunction", "ApiFunctionUrl", "ApiUrlPermission", "TriggerFunction", "TriggerFunctionUrl", "TriggerUrlPermission"}
+    assert all(RESOURCES[n].get("Condition") == "WithFunctions" for n in lambda_parts)
+    assert all(CFN["Outputs"][o].get("Condition") == "WithFunctions" for o in ("ApiUrl", "TriggerUrl"))

@@ -131,9 +131,20 @@ class Api:
 
     # ---------------------------------------------------------------- routes
     def health(self, params: dict) -> dict:
-        item = from_ddb(self.tables["state"].get_item(Key={"scope": "checkpoint"}).get("Item") or {})
+        state = self.tables["state"]
+        item = from_ddb(state.get_item(Key={"scope": "checkpoint"}).get("Item") or {})
+        lease = from_ddb(state.get_item(Key={"scope": "lease"}).get("Item") or {})
+        trigger = from_ddb(state.get_item(Key={"scope": "trigger"}).get("Item") or {})
         run = {k: item.get(k) for k in ("last_run_mode", "last_run_started_ms", "last_run_finished_ms", "last_run_status", "last_run_stats")}
-        return {"stage": self.stage, "checkpoint_ms": item.get("checkpoint_ms"), "last_run": run}
+        now_ms = int(dt.datetime.now(dt.timezone.utc).timestamp() * 1000)
+        return {
+            "stage": self.stage,
+            "checkpoint_ms": item.get("checkpoint_ms"),
+            "last_run": run,
+            "running": (lease.get("until_ms") or 0) > now_ms,  # a run holds the lease right now
+            "last_trigger_ms": trigger.get("last_trigger_ms"),
+            "now_ms": now_ms,
+        }
 
     def devices(self, params: dict) -> dict:
         rows = self._paged(self.tables["devices"].scan)

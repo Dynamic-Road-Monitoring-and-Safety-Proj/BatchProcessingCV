@@ -22,9 +22,10 @@ csv/dt=D/device=ID/<D>.part-<12-digit start byte>.csv
 ## How a run works
 
 1. **Discover**: list `patrol/dt=` and `csv/dt=` (current versions only) and pick work by mode:
-   - `incremental` (every 15-30 min): objects with `LastModified > checkpoint - 1 h`. Never "what is today":
+   - `incremental`: objects with `LastModified > checkpoint - 1 h`. Never "what is today":
      a phone can upload a three-week-old day at any time.
-   - `sweep` (nightly): everything, diffed against the ETags stored in DynamoDB; repairs anything missed.
+   - `sweep`: everything, diffed against the ETags stored in DynamoDB; repairs anything missed. This is what the
+     dashboard's "Process uploads" button runs (there is no schedule; see `infra/README.md`).
    - `reprocess`: re-run selected `--device` / `--dt` unconditionally (e.g. after a code change).
 2. **Events** (a JSON plus its media): the sidecar is validated (schema v1/v2, required fields, IST day of
    `timestamp_ms` equals `dt=`, v2 device id, GPS sanity, boxes within 0-1, duplicate triggers removed), the
