@@ -75,6 +75,24 @@ def test_prod_cannot_read_the_test_area():
     assert not any("_pipeline_test" in o["!Sub"] for o in objects)
 
 
+def test_api_role_is_read_only():
+    statements = {s["Sid"]: s for s in RESOURCES["ApiRole"]["Properties"]["Policies"][0]["PolicyDocument"]["Statement"]}
+    assert set(statements["ReadOwnTables"]["Action"]) == {"dynamodb:GetItem", "dynamodb:Query", "dynamodb:Scan"}
+    assert statements["SignMediaLinks"]["Action"] == "s3:GetObject"
+    prod_media = _branch(statements["SignMediaLinks"]["Resource"], prod=True)
+    assert [r["!Sub"] for r in prod_media] == ["arn:aws:s3:::${Bucket}/patrol/*"]  # media only, no CSVs, no test area
+
+
+def test_api_url_is_get_only_with_restricted_origins():
+    url = RESOURCES["ApiFunctionUrl"]["Properties"]
+    assert url["AuthType"] == "NONE"  # public by decision; see the template comment
+    assert url["Cors"]["AllowMethods"] == ["GET"] and url["Cors"]["AllowOrigins"] == {"!Ref": "AllowedOrigins"}
+    assert "*" not in CFN["Parameters"]["AllowedOrigins"]["Default"]
+    fn = RESOURCES["ApiFunction"]["Properties"]
+    assert fn["Architectures"] == ["arm64"] and fn["MemorySize"] <= 512
+    assert fn["ImageConfig"]["Command"] == ["patrol.api.handler.handler"]
+
+
 def test_cost_and_safety_defaults():
     params = CFN["Parameters"]
     assert params["ScheduleState"]["Default"] == "DISABLED"  # nothing runs until explicitly enabled

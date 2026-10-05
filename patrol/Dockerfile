@@ -10,7 +10,9 @@ RUN apt-get update \
 
 WORKDIR /app
 COPY requirements.txt /app/patrol/requirements.txt
-RUN pip install --no-cache-dir -r /app/patrol/requirements.txt
+# awslambdaric lets the same image serve the dashboard API as a Lambda (patrol.api.handler.handler);
+# installed here only, so local macOS dev setups never need to build it
+RUN pip install --no-cache-dir -r /app/patrol/requirements.txt awslambdaric==4.1.0
 COPY . /app/patrol
 
 RUN useradd --system --create-home --uid 10001 patrol

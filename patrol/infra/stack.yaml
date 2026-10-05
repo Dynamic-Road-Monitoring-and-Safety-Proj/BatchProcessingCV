@@ -39,6 +39,10 @@ Parameters:
   LogRetentionDays:
     Type: Number
     Default: 14
+  AllowedOrigins:
+    Type: CommaDelimitedList
+    Default: https://sadakvision.com,https://www.sadakvision.com,http://localhost:8080
+    Description: Browser origins allowed to call the dashboard API (CORS).
 
 Conditions:
   IsProd: !Equals [!Ref Stage, prod]
@@ -122,6 +126,15 @@ Resources:
       RepositoryName: !Sub patrol-${Stage}-pipeline
       EmptyOnDelete: !If [IsProd, false, true]
       ImageScanningConfiguration: {ScanOnPush: true}
+      RepositoryPolicyText:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: ApiLambdaPull  # the dashboard API runs from this same image
+            Effect: Allow
+            Principal: {Service: lambda.amazonaws.com}
+            Action: [ecr:BatchGetImage, ecr:GetDownloadUrlForLayer]
+            Condition:
+              StringLike: {aws:sourceArn: !Sub "arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:patrol-${Stage}-api"}
       LifecyclePolicy:
         LifecyclePolicyText: >-
           {"rules":[{"rulePriority":1,"description":"keep the last 5 images",
@@ -348,7 +361,92 @@ Resources:
               SecurityGroups: [!Ref TaskSecurityGroup]
               AssignPublicIp: ENABLED
 
+  # ---------------------------------------------------------------- dashboard API (read-only Lambda)
+  # Public by decision (2026-10-05): no login check. It only reads, and media links are 10-minute
+  # presigned GETs for keys stored on events, never for a key the caller supplies.
+  ApiRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub patrol-${Stage}-api
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: {Service: lambda.amazonaws.com}
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: read-own-tables-sign-media-links
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: ReadOwnTables
+                Effect: Allow
+                Action: [dynamodb:GetItem, dynamodb:Query, dynamodb:Scan]
+                Resource:
+                  - !GetAtt EventsTable.Arn
+                  - !Sub "${EventsTable.Arn}/index/*"
+                  - !GetAtt DeviceDayTable.Arn
+                  - !GetAtt DevicesTable.Arn
+                  - !GetAtt IngestStateTable.Arn
+                  - !GetAtt QuarantineTable.Arn
+              - Sid: SignMediaLinks  # a presigned GET only works if the signing role may read the object
+                Effect: Allow
+                Action: s3:GetObject
+                Resource: !If
+                  - IsProd
+                  - [!Sub "arn:aws:s3:::${Bucket}/patrol/*"]
+                  - [!Sub "arn:aws:s3:::${Bucket}/patrol/*", !Sub "arn:aws:s3:::${Bucket}/_pipeline_test/*"]
+
+  ApiLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/patrol-${Stage}-api
+      RetentionInDays: !Ref LogRetentionDays
+
+  ApiFunction:
+    Type: AWS::Lambda::Function
+    DependsOn: ApiLogGroup
+    Properties:
+      FunctionName: !Sub patrol-${Stage}-api
+      Description: AI Patrol dashboard API (read-only)
+      PackageType: Image
+      Code: {ImageUri: !Sub "${Repository.RepositoryUri}:${ImageTag}"}
+      ImageConfig:
+        EntryPoint: [python, -m, awslambdaric]
+        Command: [patrol.api.handler.handler]
+        WorkingDirectory: /app
+      Architectures: [arm64]
+      MemorySize: 256
+      Timeout: 10
+      Role: !GetAtt ApiRole.Arn
+      Environment:
+        Variables:
+          PATROL_STAGE: !Ref Stage
+          PATROL_BUCKET: !Ref Bucket
+
+  ApiFunctionUrl:
+    Type: AWS::Lambda::Url
+    Properties:
+      TargetFunctionArn: !GetAtt ApiFunction.Arn
+      AuthType: NONE
+      Cors:
+        AllowOrigins: !Ref AllowedOrigins
+        AllowMethods: [GET]
+        MaxAge: 86400
+
+  ApiUrlPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref ApiFunction
+      Action: lambda:InvokeFunctionUrl
+      Principal: "*"
+      FunctionUrlAuthType: NONE
+
 Outputs:
+  ApiUrl:
+    Value: !GetAtt ApiFunctionUrl.FunctionUrl
   RepositoryUri:
     Value: !GetAtt Repository.RepositoryUri
   ClusterName:
