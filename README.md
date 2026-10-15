@@ -108,7 +108,7 @@ src/
 ```bash
 # AWS Configuration (Required)
 export S3_BUCKET_NAME="rdcm.s3"
-export AWS_REGION="eu-north-1"
+export AWS_REGION="ap-south-1"
 
 # Processing Configuration
 export USE_GPU="true"

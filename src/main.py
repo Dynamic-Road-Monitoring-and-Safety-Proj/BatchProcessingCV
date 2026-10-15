@@ -17,7 +17,7 @@ if _project_root not in sys.path:
 import json
 import warnings
 from datetime import datetime
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any, Optional, Tuple
 
 # Use explicit absolute imports from the `src` package
 from src.config import AWSConfig, ProcessingConfig, PreferencesManager
@@ -280,13 +280,7 @@ class BatchProcessor:
                         s3_key = f"videos/{date_str}/{device_id}/{annotated_video_name}"
                         annotated_video_url = self.s3.upload_file(result_path, s3_key)
                         logger.info(f"Uploaded annotated video to: {annotated_video_url}")
-
-                        # Delete original video from S3 after successful upload
-                        if annotated_video_url:
-                            if self.s3.delete_object(original_s3_key):
-                                logger.info(f"Deleted original video from S3: {original_s3_key}")
-                            else:
-                                logger.warning(f"Failed to delete original video: {original_s3_key}")
+                        # The original video is always kept in S3 (never deleted).
 
                         # Clean up local annotated file
                         try:

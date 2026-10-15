@@ -6,6 +6,7 @@ import os
 import sys
 from pathlib import Path as _Path
 from typing import List, Dict, Any, Optional
+import re
 from botocore.exceptions import ClientError
 
 _project_root = str(_Path(__file__).parent.parent.parent.resolve())
@@ -17,6 +18,8 @@ from src.utils.retry import retry_s3_operation
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
+
+_LEGACY_DATE_RE = re.compile(r'^\d{2}-\d{2}-\d{4}$')
 
 
 class S3Manager:
@@ -189,20 +192,21 @@ class S3Manager:
                 return None
             raise
     
-    @retry_s3_operation
     def delete_object(self, key: str) -> bool:
         """
-        Delete an object from S3.
-        
+        Deleting from S3 is disabled: the pipeline must never remove uploads.
+
+        Kept as a refusing stub so any old caller fails loudly instead of
+        deleting data.
+
         Args:
             key: S3 object key
-            
+
         Returns:
-            True if successful
+            Always False
         """
-        self.s3_client.delete_object(Bucket=self.bucket_name, Key=key)
-        logger.debug(f"Deleted: s3://{self.bucket_name}/{key}")
-        return True
+        logger.error(f"Refusing to delete s3://{self.bucket_name}/{key}: S3 deletes are disabled")
+        return False
     
     def get_s3_uri(self, key: str) -> str:
         """
@@ -241,7 +245,10 @@ class S3Manager:
             if date_part:
                 csv_dates.add(date_part)
         
-        valid_dates = sorted(video_dates & csv_dates)
+        # Only the legacy dd-mm-yyyy folders belong to this path. The newer
+        # capture-day layout (dt=YYYY-MM-DD/device=...) is handled by the
+        # Patrol path (src/patrol_processor.py) and must not be read here.
+        valid_dates = sorted(d for d in video_dates & csv_dates if _LEGACY_DATE_RE.match(d))
         logger.info(f"Found {len(valid_dates)} valid dates with both videos and CSVs")
         return valid_dates
     

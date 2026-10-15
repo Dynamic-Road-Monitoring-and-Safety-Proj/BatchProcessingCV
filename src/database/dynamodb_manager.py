@@ -323,21 +323,16 @@ class DynamoDBManager:
     
     def delete_table(self, table_name: str) -> bool:
         """
-        Delete a DynamoDB table.
+        Deleting tables is disabled: the pipeline must never remove data.
         
         Args:
             table_name: Table name
             
         Returns:
-            True if successful
+            Always False
         """
-        try:
-            self.dynamodb_client.delete_table(TableName=table_name)
-            logger.info(f"Deleted table: {table_name}")
-            return True
-        except ClientError as e:
-            logger.error(f"Error deleting table {table_name}: {e}")
-            return False
+        logger.error(f"Refusing to delete table {table_name}: table deletes are disabled")
+        return False
     
     @retry_dynamodb_operation
     def is_video_processed(self, table_name: str, device_id: str, date_str: str, video_name: str) -> bool:

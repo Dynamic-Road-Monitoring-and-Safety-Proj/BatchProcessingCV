@@ -61,7 +61,7 @@ ENV NVIDIA_VISIBLE_DEVICES=all \
 
 # Default environment variables (can be overridden)
 ENV S3_BUCKET_NAME="" \
-    AWS_REGION="us-east-1" \
+    AWS_REGION="ap-south-1" \
     USE_GPU="true" \
     BATCH_SIZE="8" \
     FRAME_SKIP="5" \

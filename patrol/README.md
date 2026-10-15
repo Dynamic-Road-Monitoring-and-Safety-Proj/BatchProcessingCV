@@ -1,3 +1,8 @@
+> **Not in use (2026-10-15).** This package and its AWS stacks (`patrol-prod`, `patrol-dev`) are kept but
+> no longer used. Patrol and `csv/dt=` uploads are now processed by the original pipeline in `src/`
+> (see `src/patrol_processor.py` and `Documentations/PATROL_PROCESSING.md`). Nothing in `src/` imports this
+> package.
+
 # AI Patrol ingest (`patrol/`)
 
 Turns what the phones upload to `s3://rdcm.s3` (Patrol clips and detections with JSON sidecars, plus the
