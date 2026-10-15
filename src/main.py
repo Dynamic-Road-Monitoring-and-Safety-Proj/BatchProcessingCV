@@ -782,6 +782,8 @@ class BatchProcessor:
                     totals['skipped'] += stats['skipped']
                     totals['failed'] += stats['failed']
 
+            started_at = datetime.utcnow().isoformat()
+            patrol_stats = {}
             if 'patrol' in modes:
                 # AI Patrol clips/photos + capture-day sensor logs (patrol/dt=..., csv/dt=...)
                 from src.patrol_processor import PatrolProcessor
@@ -797,6 +799,17 @@ class BatchProcessor:
             logger.info(f"  Skipped:   {totals['skipped']} (already processed or rejected)")
             logger.info(f"  Failed:    {totals['failed']}")
             logger.info("=" * 80)
+
+            # Summary shown next to the dashboard's "Process uploads" button (via batch_lambda)
+            try:
+                self.db.put_plain_item(self.processed_videos_table, {
+                    'device_id': '_pipeline', 'video_key': 'last_run',
+                    'started_at': started_at, 'finished_at': datetime.utcnow().isoformat(),
+                    'modes': sorted(modes), 'totals': totals, 'patrol': patrol_stats,
+                    'status': 'ok' if totals['failed'] == 0 else 'errors',
+                })
+            except Exception as e:
+                logger.warning(f"Could not record the run summary: {e}")
             
             return totals['failed'] == 0
             

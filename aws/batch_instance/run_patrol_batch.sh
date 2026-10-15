@@ -1,0 +1,29 @@
+#!/bin/bash
+# Runs once at boot on batchAMIF (via patrol-batch.service): update the code, run the
+# pipeline, then power off so the GPU instance never keeps running.
+#
+# Maintenance: create ~/NO_AUTORUN before starting the instance to skip the run and
+# the shutdown (delete it again afterwards).
+
+APP_DIR="${APP_DIR:-/home/ec2-user/BatchProcessingCV}"
+VENV="${VENV:-/home/ec2-user/batch-venv}"
+LOG=/home/ec2-user/batch_runs.log
+
+if [ -f /home/ec2-user/NO_AUTORUN ]; then
+  echo "$(date -u +%FT%TZ) NO_AUTORUN present: skipping run and shutdown" >> "$LOG"
+  exit 0
+fi
+
+# Whatever happens below (errors included), power off at the end.
+trap 'sync; sudo shutdown -h now' EXIT
+
+{
+  echo "===== $(date -u +%FT%TZ) batch run start ====="
+  cd "$APP_DIR" || exit 1
+  git pull --ff-only origin main || echo "git pull failed; running the code already on disk"
+  source "$VENV/bin/activate"
+  python download_models.py || echo "model download check failed"
+  # Hard limit so a stuck run can never keep the GPU instance alive
+  timeout 3h python src/main.py
+  echo "===== $(date -u +%FT%TZ) batch run end (exit $?) ====="
+} >> "$LOG" 2>&1

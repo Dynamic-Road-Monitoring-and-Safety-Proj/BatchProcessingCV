@@ -1,0 +1,13 @@
+[Unit]
+Description=SadakVision batch run (process uploads, then power off)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=ec2-user
+ExecStart=/home/ec2-user/BatchProcessingCV/aws/batch_instance/run_patrol_batch.sh
+TimeoutStartSec=4h
+
+[Install]
+WantedBy=multi-user.target
