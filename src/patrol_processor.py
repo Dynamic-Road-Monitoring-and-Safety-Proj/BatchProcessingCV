@@ -84,6 +84,8 @@ class PatrolProcessor:
 
         self.stats = Counter()
         self._events_done = 0
+        # Dates whose events/sensor logs are redone even though they are checkpointed
+        self.reprocess_dates = {d.strip() for d in os.environ.get('PATROL_REPROCESS_DATES', '').split(',') if d.strip()}
 
     # ------------------------------------------------------------------
     # Entry point
@@ -132,7 +134,7 @@ class PatrolProcessor:
     def _needs_processing(self, ev: PatrolEventKeys, cp: Optional[Dict[str, Any]]) -> bool:
         if ev.json_obj is None:
             return False  # JSON is uploaded last: no JSON = still uploading or orphan media
-        if cp is None:
+        if cp is None or ev.dt in self.reprocess_dates:
             return True
         if cp.get('source_modified') != _iso(ev.json_obj['last_modified']):
             return True   # sidecar re-uploaded
@@ -149,7 +151,8 @@ class PatrolProcessor:
         if self.cfg.patrol_max_events:
             todo = todo[:max(0, self.cfg.patrol_max_events - self._events_done)]
         csv_cp = cps.get(f"csv#{dt}")
-        csv_changed = csv_day is not None and (csv_cp is None or csv_cp.get('signature') != csv_day.signature())
+        csv_changed = csv_day is not None and (csv_cp is None or csv_cp.get('signature') != csv_day.signature()
+                                               or dt in self.reprocess_dates)
 
         now = datetime.now(timezone.utc)
         orphans = [e for e in day_events if e.json_obj is None and e.media_obj is not None
@@ -354,12 +357,21 @@ class PatrolProcessor:
         self.db.put_plain_item(self.t_events, item)
 
         # --- Legacy hex tables (only located events with readable media, once) -------------
-        aggregate = lat is not None and cv is not None and not (cps.get(ev.checkpoint_key) or {}).get('aggregated')
+        # Once per event and city: a re-run only re-aggregates if the event's city changed
+        # (e.g. a failed geocode fixed), so the same table never counts an event twice.
+        prev = cps.get(ev.checkpoint_key) or {}
+        prev_city = prev.get('aggregated_city') or prev.get('city') or self.cfg.default_city
+        aggregate = lat is not None and cv is not None and (
+            not prev.get('aggregated') or prev_city != (city or self.cfg.default_city))
         report: Dict[str, Any] = {'kind': f"patrol_{event['kind']}", 'media_status': media_status,
                                   'event_type': event_type, 'confidence_level': confidence_level}
         if aggregate and (ev.folder == 'clips' or event_type == 'pothole'):
             self._update_hex_tables(ev, event, cv, window, lat, lon, city, state, hex_damage, display_uri, severity)
             report['aggregated'] = True
+            report['aggregated_city'] = city or self.cfg.default_city
+        elif prev.get('aggregated'):
+            report['aggregated'] = True
+            report['aggregated_city'] = prev_city
         if lat is not None and ev.folder == 'clips':
             # Same fields as the legacy per-video report, so clips appear as map pins.
             derived = window or {}
@@ -388,7 +400,8 @@ class PatrolProcessor:
         self._checkpoint(ev, status='processed', extra=report)
         cps[ev.checkpoint_key] = {'source_modified': _iso(ev.json_obj['last_modified']),
                                   'status': 'processed', 'media_status': media_status,
-                                  'aggregated': report.get('aggregated', False)}
+                                  'aggregated': report.get('aggregated', False),
+                                  'aggregated_city': report.get('aggregated_city')}
         self.stats[f"{event['kind']}s_processed"] += 1
         self.stats[f"server_{server_check}"] += 1
 
@@ -670,6 +683,18 @@ class PatrolProcessor:
     # City lookup
     # ------------------------------------------------------------------
 
+    def _geocode(self, utils: CityLocationUtils, lat: float, lon: float) -> Tuple[Optional[str], Optional[str]]:
+        if utils.provider == 'nominatim':
+            wait = 1.1 - (time.time() - self._last_nominatim)  # Nominatim policy: max 1 request/s
+            if wait > 0:
+                time.sleep(wait)
+            self._last_nominatim = time.time()
+        try:
+            return utils.get_city_and_state(lat, lon)
+        except Exception as e:
+            logger.warning(f"City lookup failed: {e}")
+            return None, None
+
     def _city_for(self, lat: float, lon: float) -> Tuple[str, str]:
         """(sanitized city, state) with one geocoding call per H3 cell of city_lookup_h3_resolution."""
         if not self.cfg.enable_city_detection:
@@ -677,17 +702,13 @@ class PatrolProcessor:
         cell = h3.latlng_to_cell(lat, lon, self.cfg.city_lookup_h3_resolution)
         if cell in self._city_cache:
             return self._city_cache[cell]
-        if self.city_utils.provider == 'nominatim':
-            wait = 1.1 - (time.time() - self._last_nominatim)
-            if wait > 0:
-                time.sleep(wait)
-            self._last_nominatim = time.time()
         clat, clon = h3.cell_to_latlng(cell)
-        try:
-            city, state = self.city_utils.get_city_and_state(clat, clon)
-        except Exception as e:
-            logger.warning(f"City lookup failed: {e}")
-            city, state = None, None
+        city, state = self._geocode(self.city_utils, clat, clon)
+        if not city and self.city_utils.provider != 'nominatim':
+            # Configured geocoder failed (e.g. expired API key): use Nominatim for the rest of the run
+            logger.warning(f"{self.city_utils.provider} city lookup failed; switching to Nominatim")
+            self.city_utils = CityLocationUtils(provider='nominatim')
+            city, state = self._geocode(self.city_utils, clat, clon)
         result = (self.city_utils.get_sanitized_city_name(city) if city else self.cfg.default_city, state or '')
         self._city_cache[cell] = result
         return result
