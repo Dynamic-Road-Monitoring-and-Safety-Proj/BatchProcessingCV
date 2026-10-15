@@ -767,30 +767,35 @@ class BatchProcessor:
         logger.info("=" * 80)
         
         try:
-            # Get all dates to process
-            dates = self.s3.list_dates()
-            
-            if not dates:
-                logger.warning("No dates found to process")
-                return True
-            
-            logger.info(f"Found {len(dates)} dates to process")
-            
-            # Process each date and aggregate stats
+            modes = self.proc_config.modes
+            logger.info(f"Pipeline modes: {sorted(modes)}")
             totals = {'processed': 0, 'skipped': 0, 'failed': 0}
-            
-            for date_str in dates:
-                stats = self.process_date(date_str)
-                totals['processed'] += stats['processed']
-                totals['skipped'] += stats['skipped']
-                totals['failed'] += stats['failed']
-            
+
+            if 'legacy' in modes:
+                # Get all dates to process (legacy videos/<dd-MM-yyyy>/ + csv/<dd-MM-yyyy>/)
+                dates = self.s3.list_dates()
+                logger.info(f"Found {len(dates)} legacy dates to process")
+
+                for date_str in dates:
+                    stats = self.process_date(date_str)
+                    totals['processed'] += stats['processed']
+                    totals['skipped'] += stats['skipped']
+                    totals['failed'] += stats['failed']
+
+            if 'patrol' in modes:
+                # AI Patrol clips/photos + capture-day sensor logs (patrol/dt=..., csv/dt=...)
+                from src.patrol_processor import PatrolProcessor
+                patrol_stats = PatrolProcessor(self).run()
+                totals['processed'] += patrol_stats.get('clips_processed', 0) + patrol_stats.get('detections_processed', 0)
+                totals['skipped'] += patrol_stats.get('events_rejected', 0)
+                totals['failed'] += patrol_stats.get('event_errors', 0) + patrol_stats.get('device_day_errors', 0)
+
             # Print summary
             logger.info("=" * 80)
             logger.info("Pipeline Complete")
-            logger.info(f"  Processed: {totals['processed']} videos")
-            logger.info(f"  Skipped:   {totals['skipped']} videos (already processed)")
-            logger.info(f"  Failed:    {totals['failed']} videos")
+            logger.info(f"  Processed: {totals['processed']} videos/events")
+            logger.info(f"  Skipped:   {totals['skipped']} (already processed or rejected)")
+            logger.info(f"  Failed:    {totals['failed']}")
             logger.info("=" * 80)
             
             return totals['failed'] == 0

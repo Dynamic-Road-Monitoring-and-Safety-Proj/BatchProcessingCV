@@ -7,7 +7,7 @@ import sys
 from decimal import Decimal, InvalidOperation
 import numpy as np
 from pathlib import Path as _Path
-from typing import Dict, Any, Optional
+from typing import Dict, Any, Optional, List
 from botocore.exceptions import ClientError
 
 _project_root = str(_Path(__file__).parent.parent.parent.resolve())
@@ -93,7 +93,7 @@ class DynamoDBManager:
         
         Args:
             table_name: Table name
-            table_type: 'damage' or 'congestion'
+            table_type: 'damage', 'congestion', 'processed_videos', 'patrol_events', 'device_days' or 'coverage'
             
         Returns:
             True if table exists or was created
@@ -114,6 +114,12 @@ class DynamoDBManager:
                     schema = TableSchema.get_congestion_table_schema(table_name)
                 elif table_type == 'processed_videos':
                     schema = TableSchema.get_processed_videos_table_schema(table_name)
+                elif table_type == 'patrol_events':
+                    schema = TableSchema.get_patrol_events_table_schema(table_name)
+                elif table_type == 'device_days':
+                    schema = TableSchema.get_device_days_table_schema(table_name)
+                elif table_type == 'coverage':
+                    schema = TableSchema.get_coverage_table_schema(table_name)
                 else:
                     raise ValueError(f"Invalid table type: {table_type}")
                 
@@ -490,3 +496,63 @@ class DynamoDBManager:
                 return []
             logger.error(f"Error getting processed videos: {e}")
             return []
+
+    # ------------------------------------------------------------------
+    # AI Patrol / capture-day helpers
+    # ------------------------------------------------------------------
+
+    @retry_dynamodb_operation
+    def query_partition(self, table_name: str, key_name: str, key_value: str,
+                        sort_prefix: Optional[tuple] = None) -> List[Dict[str, Any]]:
+        """
+        All items of one partition (paginated), optionally only sort keys starting with a prefix.
+
+        Args:
+            table_name: Table name
+            key_name: Partition key attribute name
+            key_value: Partition key value
+            sort_prefix: Optional (sort key name, prefix)
+
+        Returns:
+            List of items ([] if the table does not exist yet)
+        """
+        from boto3.dynamodb.conditions import Key
+        table = self.dynamodb.Table(table_name)
+        cond = Key(key_name).eq(key_value)
+        if sort_prefix:
+            cond = cond & Key(sort_prefix[0]).begins_with(sort_prefix[1])
+        items: List[Dict[str, Any]] = []
+        kwargs = {'KeyConditionExpression': cond}
+        try:
+            while True:
+                resp = table.query(**kwargs)
+                items.extend(resp.get('Items', []))
+                if 'LastEvaluatedKey' not in resp:
+                    return items
+                kwargs['ExclusiveStartKey'] = resp['LastEvaluatedKey']
+        except ClientError as e:
+            if e.response['Error']['Code'] == 'ResourceNotFoundException':
+                return []
+            raise
+
+    @retry_dynamodb_operation
+    def put_plain_item(self, table_name: str, item: Dict[str, Any]) -> bool:
+        """Sanitize and put one item (any key schema)."""
+        self.dynamodb.Table(table_name).put_item(Item=sanitize_for_dynamodb(item))
+        return True
+
+    @retry_dynamodb_operation
+    def batch_get(self, table_name: str, keys: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """BatchGetItem in chunks of 100, retrying unprocessed keys."""
+        out: List[Dict[str, Any]] = []
+        for i in range(0, len(keys), 100):
+            request = {table_name: {'Keys': keys[i:i + 100]}}
+            while request:
+                resp = self.dynamodb.batch_get_item(RequestItems=request)
+                out.extend(resp.get('Responses', {}).get(table_name, []))
+                request = resp.get('UnprocessedKeys') or None
+        return out
+
+    def batch_put_sanitized(self, table_name: str, items: List[Dict[str, Any]]) -> bool:
+        """Sanitize then batch-write items."""
+        return self.batch_write_items(table_name, [sanitize_for_dynamodb(i) for i in items])

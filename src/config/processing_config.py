@@ -101,6 +101,24 @@ class ProcessingConfig:
     congestion_table_name: str = 'congestion'  # Will become: road_{city}_congestion
     default_city: str = 'unknown'  # Fallback if city detection fails
     
+    # Which parts of the pipeline run: 'legacy' (videos/<dd-MM-yyyy>/ + csv/<dd-MM-yyyy>/)
+    # and/or 'patrol' (patrol/dt=.../ + csv/dt=.../). Comma separated.
+    pipeline_modes: str = 'patrol'
+
+    # AI Patrol / capture-day processing
+    patrol_key_root: str = ''               # '' in production; '_pipeline_test/<run>/' for test uploads
+    processed_prefix: str = 'processed/'    # the ONLY prefix this pipeline writes to in S3
+    patrol_annotate: bool = True            # write annotated (upright, boxed) copies of clips/photos
+    patrol_only_dates: str = ''             # optional comma list of yyyy-MM-dd to limit a run
+    patrol_max_events: int = 0              # 0 = no limit (useful for a first trial run)
+    coverage_h3_resolution: int = 10        # ride-quality hexagons from the sensor log
+    city_lookup_h3_resolution: int = 7      # one geocoding call per ~5 km2 cell
+    event_window_ms: int = 2000             # sensor rows joined to an event: |t - event| <= this
+    gps_fallback_tolerance_ms: int = 30000  # use a CSV fix this close in time when the sidecar has no GPS
+    # Road quality classes from roughness_index (RMS of 10 Hz accel-magnitude deltas, m/s^2)
+    roughness_smooth_max: float = 0.45
+    roughness_fair_max: float = 0.80
+
     # Ride comfort scoring weights
     ride_comfort_weights: Dict[str, float] = field(default_factory=lambda: {
         'roughness_index': 0.3,
@@ -151,6 +169,15 @@ class ProcessingConfig:
         # DynamoDB table configuration
         config.table_prefix = os.environ.get('DYNAMODB_TABLE_PREFIX', config.table_prefix)
         config.default_city = os.environ.get('DEFAULT_CITY', config.default_city)
+
+        # Pipeline modes and AI Patrol settings
+        config.pipeline_modes = os.environ.get('PIPELINE_MODES', config.pipeline_modes)
+        config.patrol_key_root = os.environ.get('PATROL_KEY_ROOT', config.patrol_key_root)
+        config.processed_prefix = os.environ.get('PROCESSED_PREFIX', config.processed_prefix)
+        config.patrol_annotate = os.environ.get('PATROL_ANNOTATE', 'true').lower() == 'true'
+        config.patrol_only_dates = os.environ.get('PATROL_ONLY_DATES', config.patrol_only_dates)
+        config.patrol_max_events = int(os.environ.get('PATROL_MAX_EVENTS', str(config.patrol_max_events)))
+        config.coverage_h3_resolution = int(os.environ.get('COVERAGE_H3_RESOLUTION', str(config.coverage_h3_resolution)))
         
         return config
     
@@ -195,3 +222,16 @@ class ProcessingConfig:
         
         return (morning_start <= hour < morning_end) or \
                (evening_start <= hour < evening_end)
+
+    @property
+    def modes(self) -> set:
+        """Enabled pipeline modes as a set ('legacy', 'patrol')."""
+        return {m.strip().lower() for m in self.pipeline_modes.split(',') if m.strip()}
+
+    def patrol_table_name(self, kind: str) -> str:
+        """Table names for the capture-day data: road_patrol_events, road_device_days, road_coverage."""
+        return {
+            'patrol_events': f"{self.table_prefix}patrol_events",
+            'device_days': f"{self.table_prefix}device_days",
+            'coverage': f"{self.table_prefix}coverage",
+        }[kind]

@@ -205,3 +205,36 @@ class TableSchema:
                 }
             ]
         }
+
+    @staticmethod
+    def _keyed_table(table_name: str, hash_key: str, range_key: str = None, type_tag: str = '') -> Dict[str, Any]:
+        keys = [{'AttributeName': hash_key, 'KeyType': 'HASH'}]
+        attrs = [{'AttributeName': hash_key, 'AttributeType': 'S'}]
+        if range_key:
+            keys.append({'AttributeName': range_key, 'KeyType': 'RANGE'})
+            attrs.append({'AttributeName': range_key, 'AttributeType': 'S'})
+        return {
+            'TableName': table_name,
+            'KeySchema': keys,
+            'AttributeDefinitions': attrs,
+            'BillingMode': 'PAY_PER_REQUEST',
+            'Tags': [{'Key': 'Type', 'Value': type_tag}],
+        }
+
+    @staticmethod
+    def get_patrol_events_table_schema(table_name: str) -> Dict[str, Any]:
+        """
+        One item per AI Patrol event (clip or detection photo).
+        PK device_day = '<device>#<yyyy-MM-dd>', SK event_sk = '<timestamp_ms>#<kind>#<stem>'.
+        """
+        return TableSchema._keyed_table(table_name, 'device_day', 'event_sk', 'PatrolEvents')
+
+    @staticmethod
+    def get_device_days_table_schema(table_name: str) -> Dict[str, Any]:
+        """One item per (device, capture day): sensor-log stats, event counts, device health."""
+        return TableSchema._keyed_table(table_name, 'device_id', 'date', 'DeviceDays')
+
+    @staticmethod
+    def get_coverage_table_schema(table_name: str) -> Dict[str, Any]:
+        """Ride quality per H3 hexagon from the continuous sensor log (every road driven)."""
+        return TableSchema._keyed_table(table_name, 'hex_id', None, 'RoadCoverage')
