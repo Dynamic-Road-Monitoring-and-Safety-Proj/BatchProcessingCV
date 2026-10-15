@@ -106,6 +106,34 @@ existing `rdcm-get-video-url`. The main dashboard (`/dashboard`) shows them as t
 AI Patrol panel (counts, server verification, ride-quality summary, devices with distance and battery
 temperature, events without GPS).
 
+## Running it in AWS
+
+```
+ Dashboard "Process uploads" ──POST──▶ batch_lambda (Function URL) ──StartInstances──▶ batchAMIF (g4dn.xlarge, stopped when idle)
+                                                                                         │ boot: patrol-batch.service
+                                                                                         ▼
+                                     run_patrol_batch.sh: git pull → python src/main.py (3 h limit) → shutdown
+```
+
+- **Instance:** `batchAMIF` (`i-032521abfa3187bfa`), Deep Learning AMI (Amazon Linux 2023, Tesla T4). Code in
+  `/home/ec2-user/ml-job/BatchProcessingCV`, venv `/home/ec2-user/ml-job/venv` (Python 3.9), settings in that
+  folder's `.env` (AWS keys of IAM user `ec2`). Log: `/home/ec2-user/batch_runs.log`.
+- **ffmpeg:** Amazon Linux has no package; the `imageio-ffmpeg` wheel's binary (with libx264) is linked to
+  `~/.local/bin/ffmpeg`. There is no ffprobe; frame size comes from OpenCV.
+- **Boot service:** `aws/batch_instance/patrol-batch.service` (enabled) runs `run_patrol_batch.sh` on every
+  boot, and the script always powers the instance off at the end, even on errors. For a maintenance boot,
+  create `~/NO_AUTORUN` first (then the run and the shutdown are skipped) and delete it afterwards.
+- **Trigger:** `batch_lambda` (code in `aws/batch_lambda/`). `GET` = status (instance state, cooldown, last
+  run summary written by `main.py` to `road_processed_videos` `_pipeline/last_run`); `POST` = start a run.
+  Refuses while the instance is not stopped and for 30 minutes after a start. Its role may only start/tag
+  this one instance, describe instances and read that one item. URL CORS: sadakvision.com, localhost:3000.
+- **Schedule:** `rdcm-nightly-batch` stays disabled; runs happen only from the button (or invoking
+  `batch_lambda` by hand).
+- **Geocoding:** the OpenCage key in the instance `.env` returns 401 (invalid), so the first failed lookup
+  switches the run to Nominatim (1 request/s, one lookup per ~5 km² cell).
+- **Redo a day:** `PATROL_REPROCESS_DATES=yyyy-MM-dd[,…]` ignores the checkpoints for those days; an event is
+  aggregated into the hex tables again only if its city changed.
+
 ## Testing
 
 ```bash
