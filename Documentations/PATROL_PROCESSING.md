@@ -101,10 +101,12 @@ with one lookup per H3 res-7 cell (~5 km²).
 
 The data Lambda (`web_v2/lambda_data.py`, deployed as `rdcm-get-data`) serves
 `?type=patrol_events`, `?type=device_days` and `?type=coverage[&city=]`; clips/photos are signed by the
-existing `rdcm-get-video-url`. The main dashboard (`/dashboard`) shows them as the **Patrol** and
-**Ride** map modes, a Patrol stat card, the event detail (annotated clip/photo, evidence, sensor), and an
-AI Patrol panel (counts, server verification, ride-quality summary, devices with distance and battery
-temperature, events without GPS).
+existing `rdcm-get-video-url`. The main dashboard (`/dashboard`) has three map modes plus an overlay: **Road condition** (the
+`road_coverage` ride-quality cells, with the camera-checked `road_{city}_damage` hexes outlined on top),
+**Traffic** (`road_{city}_congestion`), **AQI** (an estimate derived from traffic + damage), and an
+**Events** overlay with the Patrol pins on any mode, filterable by type. It also has a Patrol stat card,
+the event detail (annotated clip/photo, evidence, sensor) and an AI Patrol panel (counts, server
+verification, ride-quality summary, devices with distance and battery temperature, events without GPS).
 
 ## Running it in AWS
 
