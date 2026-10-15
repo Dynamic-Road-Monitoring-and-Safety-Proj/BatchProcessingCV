@@ -30,7 +30,7 @@ def main():
 
     os.environ.update({
         'AWS_ACCESS_KEY_ID': 'testing', 'AWS_SECRET_ACCESS_KEY': 'testing', 'AWS_DEFAULT_REGION': 'ap-south-1',
-        'AWS_REGION': 'ap-south-1', 'S3_BUCKET_NAME': 'rdcm.s3', 'USE_GPU': 'false',
+        'AWS_REGION': 'ap-south-1', 'S3_BUCKET_NAME': 'rdcm.s3', 'USE_GPU': os.environ.get('USE_GPU', 'false'),
         'PIPELINE_MODES': 'patrol', 'ENABLE_GEOCODING': 'false',
         'VEHICLE_MODEL_PATH': os.path.join(args.weights, 'best_Congestion.pt'),
         'DAMAGE_MODEL_PATH': os.path.join(args.weights, os.environ.get('DAMAGE_MODEL_FILE', 'best_Pothole.pt')),
