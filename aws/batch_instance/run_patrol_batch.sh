@@ -6,7 +6,9 @@
 # the shutdown (delete it again afterwards).
 
 APP_DIR="${APP_DIR:-/home/ec2-user/ml-job/BatchProcessingCV}"
-VENV="${VENV:-/home/ec2-user/ml-job/venv}"
+# Python 3.12 venv on top of the image PyTorch (/opt/pytorch); rfdetr needs Python >= 3.10.
+# The older Python 3.9 env (ml-job/venv) is kept as a fallback.
+VENV="${VENV:-/home/ec2-user/ml-job/venv312}"
 LOG=/home/ec2-user/batch_runs.log
 
 if [ -f /home/ec2-user/NO_AUTORUN ]; then
