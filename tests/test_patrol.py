@@ -231,3 +231,23 @@ def test_coverage_city_cache_is_coarser(monkeypatch):
         proc._city_for(*p, res)
     assert len(calls) == 1                                            # ... one lookup for the res-8 cell
     assert calls[0] == points[0]
+
+
+# ---------------------------------------------------------------- damage model output (YOLO / RF-DETR)
+
+def test_damage_boxes_keep_manholes_and_garbage_out_of_damage():
+    from src.models.detection_model import DetectionModel, is_rfdetr_checkpoint
+    dm = DetectionModel(ProcessingConfig())
+    area = 1000 * 1000
+    out = dm._parse_damage_boxes([
+        ((0, 0, 100, 100), 'pothole', 0.9),
+        ((200, 200, 300, 300), 'crack', 0.8),
+        ((400, 400, 600, 600), 'manhole', 0.7),
+        ((700, 700, 900, 900), 'garbage', 0.6),
+    ], area, use_tracking=False)
+    assert (out['potholes'], out['road_cracks'], out['manholes'], out['garbage'], out['bad_road']) == (1, 1, 1, 1, 0)
+    assert out['bboxes'] == [[0, 0, 100, 100]]                      # pothole boxes only (phone-vs-server IoU)
+    assert {o['label'] for o in out['other_boxes']} == {'crack', 'manhole', 'garbage'}
+    # pothole + crack cover ~2% of the frame; with manhole + garbage it would be ~10%
+    assert 0.01 < out['total_damage_area'] < 0.05
+    assert is_rfdetr_checkpoint('weights/rfdetr_best.pth') and not is_rfdetr_checkpoint('weights/best_Pothole.pt')

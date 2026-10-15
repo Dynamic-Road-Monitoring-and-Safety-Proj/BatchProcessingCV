@@ -40,9 +40,10 @@ def download_models_from_s3():
         sys.exit(1)
     
     # S3 keys (in the weights folder)
+    # Same file name as configured locally (e.g. weights/rfdetr_best.pth for the RF-DETR damage model)
     s3_keys = {
-        'vehicle': 'weights/best_Congestion.pt',
-        'damage': 'weights/best_Pothole.pt'
+        'vehicle': f"weights/{Path(vehicle_model_path).name}",
+        'damage': f"weights/{Path(damage_model_path).name}"
     }
     
     # Local paths

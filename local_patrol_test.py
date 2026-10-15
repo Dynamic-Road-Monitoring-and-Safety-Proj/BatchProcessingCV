@@ -33,7 +33,7 @@ def main():
         'AWS_REGION': 'ap-south-1', 'S3_BUCKET_NAME': 'rdcm.s3', 'USE_GPU': 'false',
         'PIPELINE_MODES': 'patrol', 'ENABLE_GEOCODING': 'false',
         'VEHICLE_MODEL_PATH': os.path.join(args.weights, 'best_Congestion.pt'),
-        'DAMAGE_MODEL_PATH': os.path.join(args.weights, 'best_Pothole.pt'),
+        'DAMAGE_MODEL_PATH': os.path.join(args.weights, os.environ.get('DAMAGE_MODEL_FILE', 'best_Pothole.pt')),
         'LOCAL_TMP_BASE': '/tmp/batch_processing_patrol_test',
     })
     os.environ.pop('AWS_PROFILE', None)
@@ -53,7 +53,7 @@ def main():
 
         from src.main import BatchProcessor
         from src import patrol_processor
-        patrol_processor.PatrolProcessor._city_for = lambda self, lat, lon: (args.city, 'Punjab')
+        patrol_processor.PatrolProcessor._city_for = lambda self, lat, lon, *rest: (args.city, 'Punjab')
 
         for i in range(args.runs):
             print(f"\n===== run {i + 1} =====")

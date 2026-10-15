@@ -9,4 +9,7 @@ ultralytics
 prophet
 Pillow
 data
-plotly>=5.0.0\nkaleido
+plotly>=5.0.0
+kaleido
+imageio-ffmpeg  # ffmpeg binary with libx264 (Amazon Linux has no ffmpeg package)
+rfdetr==1.9.4  # RF-DETR damage model (weights/*.pth); needs Python >= 3.10

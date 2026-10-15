@@ -28,6 +28,50 @@ except ImportError:
     YOLO_AVAILABLE = False
     logger.warning("ultralytics not installed. Install with: pip install ultralytics")
 
+# Classes the damage model may report that are road features or litter, not road damage:
+# counted separately and left out of the damage area / severity.
+NON_DAMAGE_CLASSES = {'manhole': 'manholes', 'garbage': 'garbage'}
+
+
+def is_rfdetr_checkpoint(model_path: str) -> bool:
+    """RF-DETR checkpoints are .pth files; YOLO (ultralytics) weights are .pt."""
+    return str(model_path).lower().endswith('.pth')
+
+
+class RFDETRDamageModel:
+    """
+    Thin wrapper so an RF-DETR checkpoint can stand in for the YOLO damage model.
+
+    predict(frames_bgr) -> one list of (xyxy, class_name, confidence) per frame.
+    """
+
+    def __init__(self, model_path: str, device: str):
+        import rfdetr  # needs Python >= 3.10 (pip install rfdetr)
+        meta = torch.load(model_path, map_location='cpu', weights_only=True, mmap=True)
+        model_name = meta.get('model_name') or 'RFDETRMedium'
+        del meta
+        model_cls = getattr(rfdetr, model_name, None) or rfdetr.RFDETRMedium
+        # pretrain_weights must be absolute, otherwise rfdetr looks in its own model cache
+        self.model = model_cls(pretrain_weights=str(Path(model_path).resolve()),
+                               device='cuda' if device.startswith('cuda') else 'cpu')
+        self.class_names = list(self.model.class_names)
+        self.model_name = model_name
+        logger.info(f"RF-DETR {model_name} loaded, classes: {self.class_names}")
+
+    def predict(self, frames_bgr: List[np.ndarray], threshold: float) -> List[List[Tuple]]:
+        import cv2
+        rgb = [cv2.cvtColor(f, cv2.COLOR_BGR2RGB) for f in frames_bgr]
+        dets = self.model.predict(rgb, threshold=threshold)
+        if not isinstance(dets, list):
+            dets = [dets]
+        out = []
+        for d in dets:
+            out.append([
+                (tuple(float(v) for v in xyxy), self.class_names[int(c)] if int(c) < len(self.class_names) else str(int(c)), float(conf))
+                for xyxy, c, conf in zip(d.xyxy, d.class_id, d.confidence)
+            ])
+        return out
+
 
 def compute_coverage_fast(bboxes: List[Tuple[float, float, float, float]], frame_area: int) -> float:
     """
@@ -259,14 +303,17 @@ class DetectionModel:
             model_path: Path to YOLO model weights (required)
         """
         try:
-            if not YOLO_AVAILABLE:
-                raise ImportError("ultralytics package required. Install with: pip install ultralytics")
-            
             if not model_path or not Path(model_path).exists():
                 raise ValueError(f"Damage model path required and must exist: {model_path}")
-            
-            logger.info(f"Loading pothole/damage YOLO model from {model_path}")
-            self.damage_model = YOLO(str(model_path))
+
+            if is_rfdetr_checkpoint(model_path):
+                logger.info(f"Loading pothole/damage RF-DETR model from {model_path}")
+                self.damage_model = RFDETRDamageModel(str(model_path), self.device)
+            else:
+                if not YOLO_AVAILABLE:
+                    raise ImportError("ultralytics package required. Install with: pip install ultralytics")
+                logger.info(f"Loading pothole/damage YOLO model from {model_path}")
+                self.damage_model = YOLO(str(model_path))
             logger.info("Damage detection model loaded successfully")
             
         except Exception as e:
@@ -339,43 +386,52 @@ class DetectionModel:
         Returns:
             Detection dictionary
         """
-        output = {
-            "potholes": 0,
-            "road_cracks": 0,
-            "barricades": 0,
-            "bad_road": 0,
-            "total_damage_area": 0.0,
-            "bboxes": [],
-            "confidences": [],
-            "labels": []
-        }
-        
-        damage_bboxes = []
-        raw_dets = []
-        
+        boxes = []
         for result in results:
             for box in result.boxes:
                 class_id = int(box.cls[0].item())
-                class_name = result.names[class_id]
-                confidence = float(box.conf[0].item())
                 x1, y1, x2, y2 = map(float, box.xyxy[0])
-                
-                bbox = (x1, y1, x2, y2)
+                boxes.append(((x1, y1, x2, y2), result.names[class_id], float(box.conf[0].item())))
+        return self._parse_damage_boxes(boxes, frame_area, use_tracking)
+
+    def _parse_damage_boxes(self, boxes: List[Tuple], frame_area: int, use_tracking: bool = True) -> Dict[str, Any]:
+        """
+        Turn (xyxy, class_name, confidence) boxes of one frame into the damage result dict.
+        Shared by the YOLO and RF-DETR damage models.
+        """
+        output = self._empty_damage_result()
+
+        damage_bboxes = []
+        raw_dets = []
+
+        for bbox, class_name, confidence in boxes:
+            x1, y1, x2, y2 = bbox
+            raw_dets.append({'bbox': bbox, 'class': class_name, 'confidence': confidence})
+            name = class_name.lower()
+
+            # Count by class
+            if 'pothole' in name:
+                output["potholes"] += 1
+                output["bboxes"].append([x1, y1, x2, y2])
+                output["confidences"].append(confidence)
+                output["labels"].append(class_name)
                 damage_bboxes.append(bbox)
-                raw_dets.append({'bbox': bbox, 'class': class_name, 'confidence': confidence})
-                
-                # Count by class
-                if 'pothole' in class_name.lower():
-                    output["potholes"] += 1
-                    output["bboxes"].append([x1, y1, x2, y2])
-                    output["confidences"].append(confidence)
-                    output["labels"].append(class_name)
-                elif 'crack' in class_name.lower():
-                    output["road_cracks"] += 1
-                elif 'barricade' in class_name.lower():
-                    output["barricades"] += 1
-                else:
-                    output["bad_road"] += 1
+            elif name in NON_DAMAGE_CLASSES:
+                # Manholes / garbage: reported, but not road damage
+                output[NON_DAMAGE_CLASSES[name]] += 1
+                output["other_boxes"].append({'bbox': [x1, y1, x2, y2], 'label': class_name, 'confidence': confidence})
+                continue
+            elif 'crack' in name:
+                output["road_cracks"] += 1
+                damage_bboxes.append(bbox)
+            elif 'barricade' in name:
+                output["barricades"] += 1
+                damage_bboxes.append(bbox)
+            else:
+                output["bad_road"] += 1
+                damage_bboxes.append(bbox)
+            if 'pothole' not in name:
+                output["other_boxes"].append({'bbox': [x1, y1, x2, y2], 'label': class_name, 'confidence': confidence})
         
         # Apply temporal tracking — expose track IDs for cross-frame unique counting
         # The tracker already runs at O(n*m) cost; we just capture what it returns.
@@ -390,6 +446,8 @@ class DetectionModel:
                 if tid >= 0:
                     if 'pothole' in cls:
                         frame_track_ids['potholes'].append(tid)
+                    elif cls in NON_DAMAGE_CLASSES:
+                        continue
                     elif 'crack' in cls:
                         frame_track_ids['road_cracks'].append(tid)
                     elif 'barricade' in cls:
@@ -470,6 +528,14 @@ class DetectionModel:
         
         if not frames:
             return []
+
+        if isinstance(self.damage_model, RFDETRDamageModel):
+            try:
+                per_frame = self.damage_model.predict(frames, threshold=self.pothole_confidence)
+                return [self._parse_damage_boxes(b, frame_area, use_tracking) for b in per_frame]
+            except Exception as e:
+                logger.error(f"Error in batch damage detection (RF-DETR): {e}")
+                return [self._empty_damage_result() for _ in frames]
         
         try:
             # Run batch inference
@@ -500,10 +566,13 @@ class DetectionModel:
             "road_cracks": 0,
             "barricades": 0,
             "bad_road": 0,
+            "manholes": 0,
+            "garbage": 0,
             "total_damage_area": 0.0,
             "bboxes": [],
             "confidences": [],
-            "labels": []
+            "labels": [],
+            "other_boxes": []
         }
     
     def detect_batch_parallel(

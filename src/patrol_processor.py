@@ -284,7 +284,12 @@ class PatrolProcessor:
         elif cv is None:
             server_check = 'no_media'
         else:
-            server_check = 'not_applicable' if event_type == 'manhole' else ('found' if server_potholes > 0 else 'none')
+            if event_type == 'manhole':
+                # Only a damage model that knows manholes (RF-DETR) can check these
+                server_check = ('confirmed' if cv.get('server_manholes', 0) > 0 else 'not_confirmed') \
+                    if cv.get('knows_manholes') else 'not_applicable'
+            else:
+                server_check = 'found' if server_potholes > 0 else 'none'
 
         agg = cv['aggregated'] if cv else {}
         severity = float(agg.get('damage_severity_score', 0.0))
@@ -339,6 +344,7 @@ class PatrolProcessor:
             'confidence_level': confidence_level,
             'server_check': server_check,
             'server_potholes': server_potholes,
+            'server_manholes': int(cv.get('server_manholes', 0)) if cv else None,
             'server_box_iou': cv.get('best_iou') if cv else None,
             'server_classes': cv.get('server_classes') if cv else None,
             'vehicle_count_peak': int(agg.get('peak_vehicle_count', 0)) if cv else None,
@@ -428,9 +434,18 @@ class PatrolProcessor:
             dmg.extend(d)
         return veh, dmg
 
-    def _server_boxes(self, damage: Dict[str, Any], w: int, h: int) -> List[Dict[str, Any]]:
-        return [{**pm.xyxy_to_norm(b, w, h), 'class': lbl, 'confidence': float(c)}
-                for b, c, lbl in zip(damage.get('bboxes', []), damage.get('confidences', []), damage.get('labels', []))]
+    def _server_boxes(self, damage: Dict[str, Any], w: int, h: int, include_other: bool = False) -> List[Dict[str, Any]]:
+        """Server pothole boxes (normalized); with include_other also cracks, manholes, garbage, etc."""
+        boxes = [{**pm.xyxy_to_norm(b, w, h), 'class': lbl, 'confidence': float(c)}
+                 for b, c, lbl in zip(damage.get('bboxes', []), damage.get('confidences', []), damage.get('labels', []))]
+        if include_other:
+            boxes += [{**pm.xyxy_to_norm(o['bbox'], w, h), 'class': o['label'], 'confidence': float(o['confidence'])}
+                      for o in damage.get('other_boxes', [])]
+        return boxes
+
+    def _knows_manholes(self) -> bool:
+        names = getattr(self.bp.detection_model.damage_model, 'class_names', None) or []
+        return any('manhole' in str(n).lower() for n in names)
 
     def _clip_cv(self, path: str, event: Dict[str, Any], ev: PatrolEventKeys) -> Optional[Dict[str, Any]]:
         clip = event['clip'] or {}
@@ -444,17 +459,20 @@ class PatrolProcessor:
                           'damage_detections': dmg[i] if i < len(dmg) else {}} for i in range(len(frames))]
         aggregated = self.bp._aggregate_metrics(frame_results)
         h, w = frames[0].shape[:2]
-        server_classes = sorted({lbl for d in dmg for lbl in d.get('labels', [])})
+        server_classes = sorted({lbl for d in dmg for lbl in d.get('labels', [])}
+                                | {o['label'] for d in dmg for o in d.get('other_boxes', [])})
         result = {
             'aggregated': aggregated,
             'server_potholes': aggregated.get('road_damage_counts', {}).get('potholes', 0),
+            'server_manholes': aggregated.get('other_object_counts', {}).get('manholes', 0),
+            'knows_manholes': self._knows_manholes(),
             'server_classes': server_classes,
             'frames': len(frames),
         }
         if self.cfg.patrol_annotate:
             annotated = []
             for f, d in zip(frames, dmg):
-                out = pm.draw_norm_boxes(f.copy(), self._server_boxes(d, w, h), pm.SERVER_COLOR, 'server')
+                out = pm.draw_norm_boxes(f.copy(), self._server_boxes(d, w, h, include_other=True), pm.SERVER_COLOR, 'server')
                 annotated.append(out)
             fps = len(frames) / max((clip.get('duration_ms') or 0) / 1000.0, 0.5)
             out_path = os.path.join(os.path.dirname(path), f"{ev.stem}_annotated.mp4")
@@ -478,12 +496,14 @@ class PatrolProcessor:
         result = {
             'aggregated': aggregated,
             'server_potholes': len(server),
-            'server_classes': sorted(set(dmg[0].get('labels', []))),
+            'server_manholes': int(dmg[0].get('manholes', 0)),
+            'knows_manholes': self._knows_manholes(),
+            'server_classes': sorted(set(dmg[0].get('labels', [])) | {o['label'] for o in dmg[0].get('other_boxes', [])}),
             'best_iou': round(best_iou, 3),
         }
         if self.cfg.patrol_annotate:
             out = pm.draw_norm_boxes(up.copy(), phone, pm.PHONE_COLOR, 'phone')
-            out = pm.draw_norm_boxes(out, server, pm.SERVER_COLOR, 'server')
+            out = pm.draw_norm_boxes(out, self._server_boxes(dmg[0], w, h, include_other=True), pm.SERVER_COLOR, 'server')
             out_path = os.path.join(os.path.dirname(path), f"{ev.stem}_annotated.jpg")
             if cv2.imwrite(out_path, out, [cv2.IMWRITE_JPEG_QUALITY, 85]):
                 result['annotated_uri'] = self._upload_processed(out_path, ev, f"{ev.stem}_annotated.jpg")

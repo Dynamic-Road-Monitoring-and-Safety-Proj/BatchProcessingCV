@@ -854,13 +854,18 @@ class BatchProcessor:
         
         # Aggregate damage metrics — peak (max visible) per frame avoids double-counting
         _DMG_KEYS = ('potholes', 'road_cracks', 'barricades', 'bad_road')
+        # Reported by the RF-DETR damage model; counted, but not road damage (no effect on severity)
+        _OTHER_KEYS = ('manholes', 'garbage')
         total_damage_areas = []
         peak_dmg = {k: 0 for k in _DMG_KEYS}
+        peak_other = {k: 0 for k in _OTHER_KEYS}
 
         for frame in frame_results:
             damage_det = frame.get('damage_detections', {})
             for key in _DMG_KEYS:
                 peak_dmg[key] = max(peak_dmg[key], damage_det.get(key, 0))
+            for key in _OTHER_KEYS:
+                peak_other[key] = max(peak_other[key], damage_det.get(key, 0))
             if 'total_damage_area' in damage_det:
                 total_damage_areas.append(damage_det['total_damage_area'])
 
@@ -895,6 +900,7 @@ class BatchProcessor:
             'traffic_density': round(traffic_density, 2),
             'vehicle_coverage_avg': sum(total_vehicle_coverage) / len(total_vehicle_coverage) if total_vehicle_coverage else 0,
             'road_damage_counts': dict(peak_dmg),
+            'other_object_counts': dict(peak_other),
             'total_damage_count': total_damages,
             'road_damage_area_avg': avg_damage_area,
             'damage_severity_score': round(damage_severity_score, 2),
