@@ -806,6 +806,8 @@ class BatchProcessor:
                     'device_id': '_pipeline', 'video_key': 'last_run',
                     'started_at': started_at, 'finished_at': datetime.utcnow().isoformat(),
                     'modes': sorted(modes), 'totals': totals, 'patrol': patrol_stats,
+                    'damage_model': os.path.basename(self.proc_config.damage_model_path),
+                    'vehicle_model': os.path.basename(self.proc_config.vehicle_model_path),
                     'status': 'ok' if totals['failed'] == 0 else 'errors',
                 })
             except Exception as e:

@@ -123,6 +123,14 @@ verification, ride-quality summary, devices with distance and battery temperatur
 - **Instance:** `batchAMIF` (`i-032521abfa3187bfa`), Deep Learning AMI (Amazon Linux 2023, Tesla T4). Code in
   `/home/ec2-user/ml-job/BatchProcessingCV`, venv `/home/ec2-user/ml-job/venv` (Python 3.9), settings in that
   folder's `.env` (AWS keys of IAM user `ec2`). Log: `/home/ec2-user/batch_runs.log`.
+- **Models:** damage model `weights/rfdetr_best.pth` (RF-DETR Medium, classes crack / garbage / manhole /
+  pothole; also in `s3://rdcm.s3/weights/`), vehicle model `weights/best_Congestion.pt` (YOLO). Set by
+  `DAMAGE_MODEL_PATH` / `VEHICLE_MODEL_PATH` in `.env`; a `.pth` damage model loads with `rfdetr`, a `.pt` one
+  with ultralytics. The previous YOLO damage model `best_Pothole.pt` stays in `weights/` (switch back by
+  pointing `DAMAGE_MODEL_PATH` at it). Manholes and garbage are counted but not treated as road damage.
+- **Python:** `venv312` (Python 3.12 on top of the image's PyTorch 2.9 in `/opt/pytorch`, linked through
+  `opt_pytorch.pth`; torch pinned with `ml-job/torch-constraints.txt` so pip never downloads its own copy).
+  rfdetr needs Python >= 3.10. The old Python 3.9 `venv` is kept as a fallback.
 - **ffmpeg:** Amazon Linux has no package; the `imageio-ffmpeg` wheel's binary (with libx264) is linked to
   `~/.local/bin/ffmpeg`. There is no ffprobe; frame size comes from OpenCV.
 - **Boot service:** `aws/batch_instance/patrol-batch.service` (enabled) runs `run_patrol_batch.sh` on every
