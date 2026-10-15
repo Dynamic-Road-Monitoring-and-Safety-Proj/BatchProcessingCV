@@ -5,8 +5,8 @@
 # Maintenance: create ~/NO_AUTORUN before starting the instance to skip the run and
 # the shutdown (delete it again afterwards).
 
-APP_DIR="${APP_DIR:-/home/ec2-user/BatchProcessingCV}"
-VENV="${VENV:-/home/ec2-user/batch-venv}"
+APP_DIR="${APP_DIR:-/home/ec2-user/ml-job/BatchProcessingCV}"
+VENV="${VENV:-/home/ec2-user/ml-job/venv}"
 LOG=/home/ec2-user/batch_runs.log
 
 if [ -f /home/ec2-user/NO_AUTORUN ]; then
@@ -21,7 +21,10 @@ trap 'sync; sudo shutdown -h now' EXIT
   echo "===== $(date -u +%FT%TZ) batch run start ====="
   cd "$APP_DIR" || exit 1
   git pull --ff-only origin main || echo "git pull failed; running the code already on disk"
+  git stash list | head -1   # earlier local edits stay in the stash, never discarded
   source "$VENV/bin/activate"
+  # ffmpeg from the imageio-ffmpeg wheel (Amazon Linux has no ffmpeg package)
+  export PATH="$HOME/.local/bin:$PATH"
   python download_models.py || echo "model download check failed"
   # Hard limit so a stuck run can never keep the GPU instance alive
   timeout 3h python src/main.py

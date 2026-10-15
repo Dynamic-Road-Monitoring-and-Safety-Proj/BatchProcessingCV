@@ -6,7 +6,7 @@ Wants=network-online.target
 [Service]
 Type=oneshot
 User=ec2-user
-ExecStart=/home/ec2-user/BatchProcessingCV/aws/batch_instance/run_patrol_batch.sh
+ExecStart=/home/ec2-user/ml-job/BatchProcessingCV/aws/batch_instance/run_patrol_batch.sh
 TimeoutStartSec=4h
 
 [Install]

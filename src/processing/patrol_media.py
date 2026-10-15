@@ -96,13 +96,23 @@ def read_clip_frames(path: str, width: int = 1280, height: int = 720) -> List[np
     """
     ffmpeg = shutil.which('ffmpeg')
     if ffmpeg:
-        probe = subprocess.run(
-            ['ffprobe', '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height',
-             '-of', 'csv=p=0', path], capture_output=True, text=True, timeout=60)
-        try:
-            width, height = [int(v) for v in probe.stdout.strip().split(',')[:2]]
-        except ValueError:
-            pass
+        if shutil.which('ffprobe'):
+            probe = subprocess.run(
+                ['ffprobe', '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height',
+                 '-of', 'csv=p=0', path], capture_output=True, text=True, timeout=60)
+            try:
+                width, height = [int(v) for v in probe.stdout.strip().split(',')[:2]]
+            except ValueError:
+                pass
+        else:
+            # No ffprobe (e.g. the imageio-ffmpeg binary): use the coded size OpenCV reports
+            cap = cv2.VideoCapture(path)
+            if hasattr(cv2, 'CAP_PROP_ORIENTATION_AUTO'):
+                cap.set(cv2.CAP_PROP_ORIENTATION_AUTO, 0)
+            ok, first = cap.read()
+            cap.release()
+            if ok:
+                height, width = first.shape[:2]
         # Pass frames through as recorded: the clips are variable frame rate (~5 fps in a
         # 15 fps container) and the default constant-rate output would duplicate frames.
         for passthrough in (['-fps_mode', 'passthrough'], ['-vsync', '0']):
