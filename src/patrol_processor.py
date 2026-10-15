@@ -605,7 +605,7 @@ class PatrolProcessor:
             def wavg(k):
                 return sum(d[k] * d['samples'] for d in days.values()) / total
 
-            city, state = self._city_for(h['lat'], h['lon'])
+            city, state = self._city_for(h['lat'], h['lon'], self.cfg.coverage_city_lookup_h3_resolution)
             rough = wavg('roughness_index')
             items.append({
                 'hex_id': h['hex_id'],
@@ -695,20 +695,24 @@ class PatrolProcessor:
             logger.warning(f"City lookup failed: {e}")
             return None, None
 
-    def _city_for(self, lat: float, lon: float) -> Tuple[str, str]:
-        """(sanitized city, state) with one geocoding call per H3 cell of city_lookup_h3_resolution."""
+    def _city_for(self, lat: float, lon: float, resolution: Optional[int] = None) -> Tuple[str, str]:
+        """(sanitized city, state) of this point.
+
+        Geocodes the point itself, not the centre of its cell (a ~5 km2 cell centre can lie in the next
+        village), and reuses the answer for later points in the same H3 cell of `resolution`
+        (default city_lookup_h3_resolution).
+        """
         if not self.cfg.enable_city_detection:
             return self.cfg.default_city, ''
-        cell = h3.latlng_to_cell(lat, lon, self.cfg.city_lookup_h3_resolution)
+        cell = h3.latlng_to_cell(lat, lon, resolution or self.cfg.city_lookup_h3_resolution)
         if cell in self._city_cache:
             return self._city_cache[cell]
-        clat, clon = h3.cell_to_latlng(cell)
-        city, state = self._geocode(self.city_utils, clat, clon)
+        city, state = self._geocode(self.city_utils, lat, lon)
         if not city and self.city_utils.provider != 'nominatim':
             # Configured geocoder failed (e.g. expired API key): use Nominatim for the rest of the run
             logger.warning(f"{self.city_utils.provider} city lookup failed; switching to Nominatim")
             self.city_utils = CityLocationUtils(provider='nominatim')
-            city, state = self._geocode(self.city_utils, clat, clon)
+            city, state = self._geocode(self.city_utils, lat, lon)
         result = (self.city_utils.get_sanitized_city_name(city) if city else self.cfg.default_city, state or '')
         self._city_cache[cell] = result
         return result

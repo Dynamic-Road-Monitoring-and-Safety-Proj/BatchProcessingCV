@@ -75,8 +75,9 @@ changed (a sidecar re-uploaded, media arriving after its sidecar, or a new CSV p
    device-day in `days` and combined sample-weighted. `road_quality`: smooth ≤ 0.45 < fair ≤ 0.80 < rough
    (roughness index; first-pass thresholds from the Oct-5 drive, tune with more data).
 
-City/state come from the configured geocoder (OpenCage key in `.env`), or Nominatim when no key is set,
-with one lookup per H3 res-7 cell (~5 km²).
+City/state come from the configured geocoder (OpenCage key in `.env`), or Nominatim when no key is set.
+Each lookup uses the event's (or coverage cell's) own point and is reused for the rest of its H3 cell:
+res 9 (~0.1 km²) for events, res 8 (~0.7 km²) for coverage cells, which are far more numerous.
 
 ## Safety
 
@@ -96,6 +97,8 @@ with one lookup per H3 res-7 cell (~5 km²).
 | `PATROL_ONLY_DATES` | empty | comma list of `yyyy-MM-dd` to limit a run |
 | `PATROL_MAX_EVENTS` | `0` | stop after N events (trial runs) |
 | `COVERAGE_H3_RESOLUTION` | `10` | coverage cell size |
+| `CITY_LOOKUP_H3_RESOLUTION` | `9` | events: one city lookup per cell of this size |
+| `COVERAGE_CITY_LOOKUP_H3_RESOLUTION` | `8` | coverage cells: one city lookup per cell of this size |
 
 ## Dashboard
 
@@ -132,7 +135,7 @@ verification, ride-quality summary, devices with distance and battery temperatur
 - **Schedule:** `rdcm-nightly-batch` stays disabled; runs happen only from the button (or invoking
   `batch_lambda` by hand).
 - **Geocoding:** the OpenCage key in the instance `.env` returns 401 (invalid), so the first failed lookup
-  switches the run to Nominatim (1 request/s, one lookup per ~5 km² cell).
+  switches the run to Nominatim (1 request/s, one lookup per res-9 cell for events, res-8 for coverage).
 - **Redo a day:** `PATROL_REPROCESS_DATES=yyyy-MM-dd[,…]` ignores the checkpoints for those days; an event is
   aggregated into the hex tables again only if its city changed.
 

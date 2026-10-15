@@ -112,7 +112,9 @@ class ProcessingConfig:
     patrol_only_dates: str = ''             # optional comma list of yyyy-MM-dd to limit a run
     patrol_max_events: int = 0              # 0 = no limit (useful for a first trial run)
     coverage_h3_resolution: int = 10        # ride-quality hexagons from the sensor log
-    city_lookup_h3_resolution: int = 7      # one geocoding call per ~5 km2 cell
+    # City lookup geocodes the point itself and reuses the answer within its H3 cell (Nominatim: 1 request/s)
+    city_lookup_h3_resolution: int = 9      # events: one call per ~0.1 km2 cell
+    coverage_city_lookup_h3_resolution: int = 8  # ride-quality cells: one call per ~0.7 km2 (many cells per drive)
     event_window_ms: int = 2000             # sensor rows joined to an event: |t - event| <= this
     gps_fallback_tolerance_ms: int = 30000  # use a CSV fix this close in time when the sidecar has no GPS
     # Road quality classes from roughness_index (RMS of 10 Hz accel-magnitude deltas, m/s^2)
@@ -178,6 +180,10 @@ class ProcessingConfig:
         config.patrol_only_dates = os.environ.get('PATROL_ONLY_DATES', config.patrol_only_dates)
         config.patrol_max_events = int(os.environ.get('PATROL_MAX_EVENTS', str(config.patrol_max_events)))
         config.coverage_h3_resolution = int(os.environ.get('COVERAGE_H3_RESOLUTION', str(config.coverage_h3_resolution)))
+        config.city_lookup_h3_resolution = int(os.environ.get('CITY_LOOKUP_H3_RESOLUTION',
+                                                              str(config.city_lookup_h3_resolution)))
+        config.coverage_city_lookup_h3_resolution = int(os.environ.get(
+            'COVERAGE_CITY_LOOKUP_H3_RESOLUTION', str(config.coverage_city_lookup_h3_resolution)))
         
         return config
     

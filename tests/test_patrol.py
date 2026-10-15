@@ -174,3 +174,60 @@ def test_window_gps_and_stats(tmp_path):
     assert sd.gps_at(df, 1_790_000_010_000 + 10 * 60_000) is None
     st = sd.day_stats(df)
     assert st['rows'] == 400 and st['pothole_flag_rows'] == 10 and st['distance_km'] > 0
+
+
+# ---------------------------------------------------------------- city lookup
+
+SAINI_MAJRA_EVENT = (30.6324882, 76.7254878)   # 2026-10-01 event; its res-7 cell centre is in Chao Majra
+
+
+def _city_processor(monkeypatch):
+    import h3
+    from src import patrol_processor as pp
+    from src.processing.city_location_utils import CityLocationUtils
+
+    calls, sleeps = [], []
+    utils = CityLocationUtils(provider='nominatim')
+
+    def fake_geocode(lat, lon):
+        calls.append((lat, lon))
+        # Nominatim answer near the 2026-10-01 events: Saini Majra within ~300 m, Chao Majra further out
+        near = h3.great_circle_distance((lat, lon), SAINI_MAJRA_EVENT, unit='m') < 300
+        return ('Saini Majra', 'Punjab') if near else ('Chao Majra', 'Punjab')
+
+    monkeypatch.setattr(utils, 'get_city_and_state', fake_geocode)
+    monkeypatch.setattr(pp.time, 'sleep', sleeps.append)
+    proc = pp.PatrolProcessor.__new__(pp.PatrolProcessor)
+    proc.cfg = ProcessingConfig()
+    proc.city_utils = utils
+    proc._city_cache = {}
+    proc._last_nominatim = 0.0
+    return proc, calls, sleeps
+
+
+def test_city_uses_event_point_not_cell_centre(monkeypatch):
+    import h3
+    proc, calls, sleeps = _city_processor(monkeypatch)
+    centre = h3.cell_to_latlng(h3.latlng_to_cell(*SAINI_MAJRA_EVENT, 7))
+    assert proc._city_for(*centre) == ('chao_majra', 'Punjab')       # same res-7 cell, other village
+    assert proc._city_for(*SAINI_MAJRA_EVENT) == ('saini_majra', 'Punjab')
+    assert calls[1] == SAINI_MAJRA_EVENT                              # geocoded at the event itself
+    assert sleeps and sleeps[0] > 0.9                                 # back-to-back calls wait (1 request/s)
+
+    # Another point of the same res-9 cell reuses the answer
+    assert proc._city_for(30.6324852, 76.7255348) == ('saini_majra', 'Punjab')
+    assert len(calls) == 2
+
+
+def test_coverage_city_cache_is_coarser(monkeypatch):
+    import h3
+    proc, calls, _ = _city_processor(monkeypatch)
+    res = proc.cfg.coverage_city_lookup_h3_resolution
+    assert res < proc.cfg.city_lookup_h3_resolution
+    cell = h3.latlng_to_cell(*SAINI_MAJRA_EVENT, res)
+    points = [p for p in map(h3.cell_to_latlng, h3.cell_to_children(cell, 10)) if h3.latlng_to_cell(*p, res) == cell]
+    assert len({h3.latlng_to_cell(*p, 9) for p in points}) > 1      # several res-9 cells ...
+    for p in points:
+        proc._city_for(*p, res)
+    assert len(calls) == 1                                            # ... one lookup for the res-8 cell
+    assert calls[0] == points[0]
