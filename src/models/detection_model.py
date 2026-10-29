@@ -34,27 +34,30 @@ NON_DAMAGE_CLASSES = {'manhole': 'manholes', 'garbage': 'garbage'}
 
 # False detections seen on the AI Patrol clips (dash-mounted phone), as fractions of frame height:
 # - boxes ending above HORIZON_MAX_BOTTOM are in the sky / on buildings (signboards read as potholes)
-# - tall boxes resting on the bottom edge are the dashboard or its reflection in the windscreen
+# - tall AND wide boxes resting on the bottom edge are the dashboard or its reflection in the
+#   windscreen (narrow tall ones there are real lengthwise cracks, so they stay)
 # - cracks below CRACK_MIN_CONFIDENCE were mostly road texture, shadows and lane paint
 HORIZON_MAX_BOTTOM = 0.45
 BOTTOM_EDGE_MIN = 0.95
 BOTTOM_EDGE_MAX_HEIGHT = 0.12
+BOTTOM_EDGE_MAX_WIDTH = 0.15
 CRACK_MIN_CONFIDENCE = 0.50
 
 
-def filter_damage_boxes(boxes: List[Tuple], frame_h: int) -> List[Tuple]:
+def filter_damage_boxes(boxes: List[Tuple], frame_h: int, frame_w: int = 0) -> List[Tuple]:
     """Drop (xyxy, class_name, confidence) boxes that cannot be road damage (see constants above)."""
     if not frame_h:
         return list(boxes)
     kept = []
     for bbox, class_name, confidence in boxes:
-        _, y1, _, y2 = bbox
+        x1, y1, x2, y2 = bbox
         top, bottom = y1 / frame_h, y2 / frame_h
+        wide = not frame_w or (x2 - x1) / frame_w > BOTTOM_EDGE_MAX_WIDTH
         name = str(class_name).lower()
         if bottom < HORIZON_MAX_BOTTOM:
             continue
         if name not in NON_DAMAGE_CLASSES:
-            if bottom >= BOTTOM_EDGE_MIN and bottom - top > BOTTOM_EDGE_MAX_HEIGHT:
+            if bottom >= BOTTOM_EDGE_MIN and bottom - top > BOTTOM_EDGE_MAX_HEIGHT and wide:
                 continue
             if 'crack' in name and confidence < CRACK_MIN_CONFIDENCE:
                 continue
@@ -416,14 +419,14 @@ class DetectionModel:
             Detection dictionary
         """
         boxes = []
-        frame_h = 0
+        frame_h, frame_w = 0, 0
         for result in results:
-            frame_h = frame_h or int(getattr(result, 'orig_shape', (0, 0))[0])
+            frame_h, frame_w = frame_h or int(result.orig_shape[0]), frame_w or int(result.orig_shape[1])
             for box in result.boxes:
                 class_id = int(box.cls[0].item())
                 x1, y1, x2, y2 = map(float, box.xyxy[0])
                 boxes.append(((x1, y1, x2, y2), result.names[class_id], float(box.conf[0].item())))
-        return self._parse_damage_boxes(filter_damage_boxes(boxes, frame_h), frame_area, use_tracking)
+        return self._parse_damage_boxes(filter_damage_boxes(boxes, frame_h, frame_w), frame_area, use_tracking)
 
     def _parse_damage_boxes(self, boxes: List[Tuple], frame_area: int, use_tracking: bool = True) -> Dict[str, Any]:
         """
@@ -563,7 +566,7 @@ class DetectionModel:
         if isinstance(self.damage_model, RFDETRDamageModel):
             try:
                 per_frame = self.damage_model.predict(frames, threshold=self.pothole_confidence)
-                return [self._parse_damage_boxes(filter_damage_boxes(b, f.shape[0]), frame_area, use_tracking)
+                return [self._parse_damage_boxes(filter_damage_boxes(b, f.shape[0], f.shape[1]), frame_area, use_tracking)
                         for b, f in zip(per_frame, frames)]
             except Exception as e:
                 logger.error(f"Error in batch damage detection (RF-DETR): {e}")
