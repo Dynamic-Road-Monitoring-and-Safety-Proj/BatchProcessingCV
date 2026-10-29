@@ -73,9 +73,7 @@ class ProcessingConfig:
     h3_resolution_congestion: int = 12  # ~10m radius for precise traffic monitoring
     h3_resolution_damage: int = 10  # ~50m radius for road damage aggregation
     
-    # Aggregation weights
-    aggregation_weight_new: float = 0.7
-    aggregation_weight_existing: float = 0.3
+    # Hex aggregation: values are averaged over all visits; links to the last N videos kept
     max_videos_per_hex: int = 5
     
     # Prophet model parameters

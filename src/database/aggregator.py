@@ -40,7 +40,7 @@ def convert_floats_to_decimal(obj: Any) -> Any:
 
 
 class MetricsAggregator:
-    """Handles weighted aggregation of metrics."""
+    """Merges a new clip/photo into a hexagon: averages over all visits, counts added up."""
     
     def __init__(self, config: ProcessingConfig):
         """
@@ -50,35 +50,17 @@ class MetricsAggregator:
             config: Processing configuration
         """
         self.config = config
-        self.weight_new = config.aggregation_weight_new
-        self.weight_existing = config.aggregation_weight_existing
         self.max_videos = config.max_videos_per_hex
-        logger.info(f"MetricsAggregator initialized (new: {self.weight_new}, "
-                   f"existing: {self.weight_existing})")
+        logger.info("MetricsAggregator initialized (running mean over all visits)")
     
-    def weighted_average(
-        self,
-        existing_value: float,
-        new_value: float
-    ) -> float:
+    @staticmethod
+    def running_mean(existing_value: float, new_value: float, existing_count: int) -> float:
         """
-        Calculate weighted average of two values.
+        Mean of existing_count earlier values (summarised by existing_value) plus one new value.
         Handles both float and Decimal types from DynamoDB.
-        
-        Args:
-            existing_value: Existing metric value (float or Decimal)
-            new_value: New metric value (float or Decimal)
-            
-        Returns:
-            Weighted average as float
         """
-        # Convert Decimal to float if needed
-        if isinstance(existing_value, Decimal):
-            existing_value = float(existing_value)
-        if isinstance(new_value, Decimal):
-            new_value = float(new_value)
-        
-        return (self.weight_existing * existing_value) + (self.weight_new * new_value)
+        n = max(int(existing_count or 0), 0)
+        return (float(existing_value) * n + float(new_value)) / (n + 1)
     
     def aggregate_damage_metrics(
         self,
@@ -95,6 +77,8 @@ class MetricsAggregator:
         Returns:
             Updated item
         """
+        n = int(existing_item.get('event_count', 0) or 0)   # visits already in this cell
+
         # Aggregate sensor metrics
         existing_sensor = existing_item.get('sensor_metrics', {})
         new_sensor = new_data.get('sensor_metrics', {})
@@ -104,7 +88,7 @@ class MetricsAggregator:
                     'gyro_x_avg', 'gyro_y_avg', 'gyro_z_avg']:
             existing_val = existing_sensor.get(key, 0.0)
             new_val = new_sensor.get(key, 0.0)
-            aggregated_sensor[key] = self.weighted_average(existing_val, new_val)
+            aggregated_sensor[key] = self.running_mean(existing_val, new_val, n)
         
         # Aggregate derived metrics
         existing_derived = existing_item.get('derived_metrics', {})
@@ -115,22 +99,22 @@ class MetricsAggregator:
                     'jerk_magnitude', 'ride_comfort_score']:
             existing_val = existing_derived.get(key, 0.0)
             new_val = new_derived.get(key, 0.0)
-            aggregated_derived[key] = self.weighted_average(existing_val, new_val)
+            aggregated_derived[key] = self.running_mean(existing_val, new_val, n)
         
         # Aggregate road damage area
         existing_damage = existing_item.get('road_damage_area_avg', 0.0)
         new_damage = new_data.get('road_damage_area_avg', 0.0)
-        aggregated_damage = self.weighted_average(existing_damage, new_damage)
+        aggregated_damage = self.running_mean(existing_damage, new_damage, n)
         
         # Aggregate damage severity score
         existing_severity = existing_item.get('damage_severity_score', 0.0)
         new_severity = new_data.get('damage_severity_score', 0.0)
-        aggregated_severity = self.weighted_average(existing_severity, new_severity)
+        aggregated_severity = self.running_mean(existing_severity, new_severity, n)
         
         # Aggregate damage frequency
         existing_frequency = existing_item.get('damage_frequency', 0.0)
         new_frequency = new_data.get('damage_frequency', 0.0)
-        aggregated_frequency = self.weighted_average(existing_frequency, new_frequency)
+        aggregated_frequency = self.running_mean(existing_frequency, new_frequency, n)
         
         # Accumulate pothole and crack counts (sum, not average)
         total_potholes = existing_item.get('total_potholes', 0) + new_data.get('total_potholes', 0)
@@ -187,18 +171,22 @@ class MetricsAggregator:
             Updated item
         """
         # Aggregate velocity
-        # Missing velocity = speed unknown: keep the other value rather than averaging in a 0
+        n = int(existing_item.get('event_count', 0) or 0)   # visits already in this cell
+
+        # Missing velocity = speed unknown: averaged over the visits that had a speed only
         existing_velocity = existing_item.get('velocity_avg')
         new_velocity = new_data.get('velocity_avg')
+        velocity_n = int(existing_item.get('velocity_events', n if existing_velocity is not None else 0) or 0)
         if existing_velocity is None or new_velocity is None:
             aggregated_velocity = new_velocity if existing_velocity is None else existing_velocity
         else:
-            aggregated_velocity = self.weighted_average(existing_velocity, new_velocity)
+            aggregated_velocity = self.running_mean(existing_velocity, new_velocity, velocity_n)
+        velocity_events = velocity_n + (1 if new_velocity is not None else 0)
         
         # Aggregate vehicle count
         existing_count = existing_item.get('vehicle_count_avg', 0.0)
         new_count = new_data.get('vehicle_count_avg', 0.0)
-        aggregated_count = self.weighted_average(existing_count, new_count)
+        aggregated_count = self.running_mean(existing_count, new_count, n)
         
         # Aggregate vehicle composition
         existing_comp = existing_item.get('vehicle_composition', {})
@@ -208,7 +196,7 @@ class MetricsAggregator:
         for key in ['light', 'medium', 'heavy']:
             existing_val = existing_comp.get(key, 0.0)
             new_val = new_comp.get(key, 0.0)
-            aggregated_comp[key] = self.weighted_average(existing_val, new_val)
+            aggregated_comp[key] = self.running_mean(existing_val, new_val, n)
         
         # Handle detailed vehicle composition - all 9 classes from CV model
         # Classes: car, motorcycle, bicycle, cycle_rickshaw, auto_rickshaw, e_rickshaw, bus, truck, tractor
@@ -227,7 +215,7 @@ class MetricsAggregator:
         for vehicle_type in all_vehicle_classes:
             existing_val = existing_detailed.get(vehicle_type, 0)
             new_val = new_detailed.get(vehicle_type, 0)
-            aggregated_detailed[vehicle_type] = self.weighted_average(existing_val, new_val)
+            aggregated_detailed[vehicle_type] = self.running_mean(existing_val, new_val, n)
         
         # Also include any other class the model reports
         all_vehicle_types = set(existing_detailed.keys()) | set(new_detailed.keys())
@@ -235,12 +223,12 @@ class MetricsAggregator:
             if vehicle_type not in aggregated_detailed:
                 existing_val = existing_detailed.get(vehicle_type, 0)
                 new_val = new_detailed.get(vehicle_type, 0)
-                aggregated_detailed[vehicle_type] = self.weighted_average(existing_val, new_val)
+                aggregated_detailed[vehicle_type] = self.running_mean(existing_val, new_val, n)
         
         # Aggregate traffic density
         existing_density = existing_item.get('traffic_density', 0.0)
         new_density = new_data.get('traffic_density', 0.0)
-        aggregated_density = self.weighted_average(existing_density, new_density)
+        aggregated_density = self.running_mean(existing_density, new_density, n)
         
         # Keep peak vehicle count as max
         existing_peak = existing_item.get('peak_vehicle_count', 0)
@@ -259,6 +247,12 @@ class MetricsAggregator:
         
         # Increment event count
         event_count = existing_item.get('event_count', 0) + 1
+
+        # Peak hour: older rows only kept a flag for their latest clip
+        existing_peak_events = existing_item.get('peak_hour_events')
+        if existing_peak_events is None:
+            existing_peak_events = n if existing_item.get('peak_hour_flag') else 0
+        peak_hour_events = int(existing_peak_events) + (1 if new_data.get('peak_hour_flag') else 0)
         
         # Re-evaluate congestion_level from the aggregated speed AND density, with the same
         # rule a single clip is labelled by (src/processing/road_scores.py)
@@ -276,7 +270,9 @@ class MetricsAggregator:
             'traffic_density': aggregated_density,
             'peak_vehicle_count': peak_vehicle_count,
             'road_name': new_data.get('road_name', existing_item.get('road_name', '')),
-            'peak_hour_flag': new_data.get('peak_hour_flag', False),
+            'peak_hour_flag': peak_hour_events * 2 >= event_count,   # at least half the visits at peak hour
+            'peak_hour_events': peak_hour_events,
+            'velocity_events': velocity_events,
             'congestion_level': recalc_congestion,
             'event_count': event_count,
             'last_5_videos': updated_videos,
@@ -349,6 +345,8 @@ class MetricsAggregator:
         item['peak_vehicle_count'] = data.get('peak_vehicle_count', 0)
         item['road_name'] = data.get('road_name', '')
         item['peak_hour_flag'] = data.get('peak_hour_flag', False)
+        item['peak_hour_events'] = 1 if item['peak_hour_flag'] else 0
+        item['velocity_events'] = 1 if item['velocity_avg'] is not None else 0
         item['congestion_level'] = data.get('congestion_level', 'low')
         item['event_count'] = 1
         item['last_5_videos'] = data.get('videos', [])[:self.max_videos]

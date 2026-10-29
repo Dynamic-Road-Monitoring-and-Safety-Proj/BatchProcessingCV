@@ -82,3 +82,22 @@ def test_vehicle_breakdown_is_per_frame_with_one_spelling():
     merged = agg.aggregate_congestion_metrics(old, {'vehicle_detailed': {'bicycle': 1.0}})
     assert 'Bicycle' not in merged['vehicle_detailed']
     assert float(merged['vehicle_detailed']['bicycle']) == 1.0
+
+
+def test_hex_values_are_a_true_average_over_visits():
+    agg = _aggregator()
+    item = agg.create_new_damage_item('h', {'damage_severity_score': 90.0, 'total_potholes': 3})
+    for score in (30.0, 0.0):
+        item = agg.aggregate_damage_metrics(item, {'damage_severity_score': score, 'total_potholes': 1})
+    assert round(float(item['damage_severity_score']), 6) == 40.0     # (90 + 30 + 0) / 3
+    assert item['event_count'] == 3 and item['total_potholes'] == 5
+    assert item['prophet_classification'] == 'moderate'
+
+
+def test_peak_hour_needs_half_the_visits():
+    agg = _aggregator()
+    item = agg.create_new_congestion_item('h', {'velocity_avg': 30.0, 'peak_hour_flag': True})
+    item = agg.aggregate_congestion_metrics(item, {'velocity_avg': 30.0, 'peak_hour_flag': False})
+    assert item['peak_hour_flag'] is True          # 1 of 2
+    item = agg.aggregate_congestion_metrics(item, {'velocity_avg': 30.0, 'peak_hour_flag': False})
+    assert item['peak_hour_flag'] is False         # 1 of 3
