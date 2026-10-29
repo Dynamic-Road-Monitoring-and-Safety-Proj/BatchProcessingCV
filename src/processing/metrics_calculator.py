@@ -5,13 +5,14 @@ Metrics calculation for vehicle detection and road damage.
 import sys
 import numpy as np
 from pathlib import Path as _Path
-from typing import Dict, List, Any, Tuple
+from typing import Dict, List, Any, Optional, Tuple
 
 _project_root = str(_Path(__file__).parent.parent.parent.resolve())
 if _project_root not in sys.path:
     sys.path.insert(0, _project_root)
 
 from src.config.processing_config import ProcessingConfig
+from src.processing.road_scores import congestion_level
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -174,42 +175,14 @@ class MetricsCalculator:
     
     def calculate_congestion_level(
         self,
-        velocity: float,
+        velocity: Optional[float],
         vehicle_density: float = 0.0
     ) -> str:
         """
-        Classify congestion level based on velocity AND vehicle density.
-        A single car moving slowly is not "congestion" — we need density context.
-        
-        Args:
-            velocity: Velocity in km/h
-            vehicle_density: Vehicles per frame (0 = unknown, use velocity-only)
-            
-        Returns:
-            Congestion level: "high", "medium", or "low"
+        Traffic level ("high" / "medium" / "low") from speed and vehicles per frame.
+        velocity None = speed unknown (density decides). Same rule as the hex aggregator.
         """
-        # Pure velocity-based classification
-        if velocity < self.config.velocity_low_threshold:
-            vel_level = "high"
-        elif velocity < self.config.velocity_medium_threshold:
-            vel_level = "medium"
-        else:
-            vel_level = "low"
-        
-        # If we have no density data, fall back to velocity-only
-        if vehicle_density <= 0:
-            return vel_level
-        
-        # With density: a sparse road at low speed is NOT high congestion
-        # density < 1 vehicle/frame → downgrade by one level
-        if vehicle_density < 1.0 and vel_level == "high":
-            return "medium"
-        
-        # density > 5 vehicles/frame → upgrade by one level
-        if vehicle_density > 5.0 and vel_level == "low":
-            return "medium"
-        
-        return vel_level
+        return congestion_level(velocity, vehicle_density)
     
     def aggregate_frame_metrics(
         self,

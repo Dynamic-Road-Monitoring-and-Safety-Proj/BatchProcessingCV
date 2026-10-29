@@ -13,7 +13,7 @@ if _project_root not in sys.path:
     sys.path.insert(0, _project_root)
 
 from src.config.processing_config import ProcessingConfig
-from src.processing.road_scores import damage_class
+from src.processing.road_scores import damage_class, congestion_level
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -187,9 +187,13 @@ class MetricsAggregator:
             Updated item
         """
         # Aggregate velocity
-        existing_velocity = existing_item.get('velocity_avg', 0.0)
-        new_velocity = new_data.get('velocity_avg', 0.0)
-        aggregated_velocity = self.weighted_average(existing_velocity, new_velocity)
+        # Missing velocity = speed unknown: keep the other value rather than averaging in a 0
+        existing_velocity = existing_item.get('velocity_avg')
+        new_velocity = new_data.get('velocity_avg')
+        if existing_velocity is None or new_velocity is None:
+            aggregated_velocity = new_velocity if existing_velocity is None else existing_velocity
+        else:
+            aggregated_velocity = self.weighted_average(existing_velocity, new_velocity)
         
         # Aggregate vehicle count
         existing_count = existing_item.get('vehicle_count_avg', 0.0)
@@ -255,15 +259,11 @@ class MetricsAggregator:
         # Increment event count
         event_count = existing_item.get('event_count', 0) + 1
         
-        # Re-evaluate congestion_level from aggregated velocity instead of
-        # blindly taking the most-recent video's classification.
-        # Thresholds mirror ProcessingConfig defaults: <20 high, <40 medium, else low
-        if aggregated_velocity < 20.0:
-            recalc_congestion = 'high'
-        elif aggregated_velocity < 40.0:
-            recalc_congestion = 'medium'
-        else:
-            recalc_congestion = 'low'
+        # Re-evaluate congestion_level from the aggregated speed AND density, with the same
+        # rule a single clip is labelled by (src/processing/road_scores.py)
+        recalc_congestion = congestion_level(
+            float(aggregated_velocity) if aggregated_velocity is not None else None,
+            float(aggregated_density))
         
         # Create updated item
         updated_item = {
@@ -340,7 +340,7 @@ class MetricsAggregator:
         
         item = TableSchema.get_congestion_item_template()
         item['hex_id'] = hex_id
-        item['velocity_avg'] = data.get('velocity_avg', 0.0)
+        item['velocity_avg'] = data.get('velocity_avg')   # None = unknown, dropped on write
         item['vehicle_count_avg'] = data.get('vehicle_count_avg', 0.0)
         item['vehicle_composition'] = data.get('vehicle_composition', {})
         item['vehicle_detailed'] = data.get('vehicle_detailed', {})

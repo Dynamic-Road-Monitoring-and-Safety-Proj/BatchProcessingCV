@@ -606,7 +606,7 @@ class BatchProcessor:
             peak_hour_flag = self.proc_config.is_peak_hour(timestamp.hour)
             
             # Calculate congestion level with both velocity AND vehicle density
-            velocity_avg = sensor_data.get('velocity_avg', 0.0)
+            velocity_avg = sensor_data.get('velocity_avg') or None   # 0 = no speed readings = unknown
             traffic_density = aggregated.get('traffic_density', 0.0)
             congestion_level = self.metrics_calculator.calculate_congestion_level(
                 velocity_avg, vehicle_density=traffic_density
@@ -683,7 +683,7 @@ class BatchProcessor:
                 'road_damage_area_avg': round(aggregated.get('road_damage_area_avg', 0), 6),
                 'damage_frequency': round(aggregated.get('damage_frequency', 0), 2),
                 'prophet_classification': prophet_class,
-                'velocity_avg': round(velocity_avg, 2),
+                'velocity_avg': round(velocity_avg, 2) if velocity_avg is not None else None,
                 'vehicle_count_avg': round(aggregated.get('total_vehicle_count_avg', 0), 3),
                 'total_vehicle_count': aggregated.get('total_vehicle_count', 0),
                 'peak_vehicle_count': aggregated.get('peak_vehicle_count', 0),

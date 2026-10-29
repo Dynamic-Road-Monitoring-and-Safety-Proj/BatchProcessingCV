@@ -390,12 +390,12 @@ class PatrolProcessor:
                 'road_damage_area_avg': round(float(agg.get('road_damage_area_avg', 0.0)), 6),
                 'damage_frequency': round(float(agg.get('damage_frequency', 0.0)), 2),
                 'prophet_classification': damage_class(severity),
-                'velocity_avg': item['speed_kmh'] or 0.0,
+                'velocity_avg': item['speed_kmh'],   # None (dropped on write) = speed unknown
                 'vehicle_count_avg': round(float(agg.get('total_vehicle_count_avg', 0.0)), 3),
                 'total_vehicle_count': int(agg.get('total_vehicle_count', 0)),
                 'peak_vehicle_count': int(agg.get('peak_vehicle_count', 0)),
                 'congestion_level': self.bp.metrics_calculator.calculate_congestion_level(
-                    item['speed_kmh'] or 0.0, vehicle_density=float(agg.get('traffic_density', 0.0))),
+                    item['speed_kmh'], vehicle_density=float(agg.get('traffic_density', 0.0))),
                 'roughness_index': derived.get('roughness_index', 0),
                 'ride_comfort_score': derived.get('ride_comfort_score', 50),
                 'spike_index': derived.get('spike_index', 0),
@@ -558,8 +558,9 @@ class PatrolProcessor:
 
         if ev.folder != 'clips':
             return
+        # None when neither the sidecar nor the sensor log has a speed: unknown, not standing still
         velocity = round(event['speed_mps'] * 3.6, 2) if event['speed_mps'] is not None \
-            else float((window or {}).get('speed_kmh') or 0.0)
+            else (window or {}).get('speed_kmh')
         comp = self.bp.metrics_calculator.classify_vehicle_composition(agg.get('total_detections', {}))
         road_name = 'Unknown'
         if self.cfg.enable_geocoding:
