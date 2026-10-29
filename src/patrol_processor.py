@@ -575,7 +575,8 @@ class PatrolProcessor:
             'velocity_avg': velocity,
             'vehicle_count_avg': agg.get('total_vehicle_count_avg', 0.0),
             'vehicle_composition': {k: comp.get(k, 0.0) for k in ('light', 'medium', 'heavy')},
-            'vehicle_detailed': comp.get('detailed', {}),
+            'vehicle_detailed': self.bp.metrics_calculator.vehicles_per_frame(
+                comp.get('detailed', {}), agg.get('frames_processed', 0)),
             'traffic_density': agg.get('traffic_density', 0.0),
             'peak_vehicle_count': agg.get('peak_vehicle_count', 0),
             'road_name': road_name,

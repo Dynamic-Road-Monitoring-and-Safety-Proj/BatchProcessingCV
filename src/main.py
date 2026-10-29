@@ -622,13 +622,14 @@ class BatchProcessor:
                 'medium': vehicle_composition_data.get('medium', 0.0),
                 'heavy': vehicle_composition_data.get('heavy', 0.0)
             }
-            vehicle_detailed = vehicle_composition_data.get('detailed', {})
+            vehicle_detailed = self.metrics_calculator.vehicles_per_frame(
+                vehicle_composition_data.get('detailed', {}), aggregated.get('frames_processed', 0))
             
             congestion_data = {
                 'velocity_avg': velocity_avg,
                 'vehicle_count_avg': aggregated.get('total_vehicle_count_avg', 0.0),
                 'vehicle_composition': vehicle_composition,
-                'vehicle_detailed': vehicle_detailed,  # Detailed CV output: {'car': 10, 'truck': 5, ...}
+                'vehicle_detailed': vehicle_detailed,  # vehicles of each class per frame: {'car': 1.2, 'bus': 0.1, ...}
                 'traffic_density': aggregated.get('traffic_density', 0.0),
                 'peak_vehicle_count': aggregated.get('peak_vehicle_count', 0),
                 'road_name': road_name,

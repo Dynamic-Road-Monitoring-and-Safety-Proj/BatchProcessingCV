@@ -13,7 +13,7 @@ if _project_root not in sys.path:
     sys.path.insert(0, _project_root)
 
 from src.config.processing_config import ProcessingConfig
-from src.processing.road_scores import damage_class, congestion_level
+from src.processing.road_scores import damage_class, congestion_level, normalize_vehicle_counts
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -212,8 +212,9 @@ class MetricsAggregator:
         
         # Handle detailed vehicle composition - all 9 classes from CV model
         # Classes: car, motorcycle, bicycle, cycle_rickshaw, auto_rickshaw, e_rickshaw, bus, truck, tractor
-        existing_detailed = existing_item.get('vehicle_detailed', {})
-        new_detailed = new_data.get('vehicle_detailed', {})
+        # Vehicles of each class per frame; older rows used the model's spelling ('Auto-Rickshaw')
+        existing_detailed = normalize_vehicle_counts(existing_item.get('vehicle_detailed', {}))
+        new_detailed = normalize_vehicle_counts(new_data.get('vehicle_detailed', {}))
         
         # Define all possible vehicle classes (normalize names)
         all_vehicle_classes = [
@@ -228,7 +229,7 @@ class MetricsAggregator:
             new_val = new_detailed.get(vehicle_type, 0)
             aggregated_detailed[vehicle_type] = self.weighted_average(existing_val, new_val)
         
-        # Also include any additional classes from input (handles variations in naming)
+        # Also include any other class the model reports
         all_vehicle_types = set(existing_detailed.keys()) | set(new_detailed.keys())
         for vehicle_type in all_vehicle_types:
             if vehicle_type not in aggregated_detailed:
@@ -343,7 +344,7 @@ class MetricsAggregator:
         item['velocity_avg'] = data.get('velocity_avg')   # None = unknown, dropped on write
         item['vehicle_count_avg'] = data.get('vehicle_count_avg', 0.0)
         item['vehicle_composition'] = data.get('vehicle_composition', {})
-        item['vehicle_detailed'] = data.get('vehicle_detailed', {})
+        item['vehicle_detailed'] = normalize_vehicle_counts(data.get('vehicle_detailed', {}))
         item['traffic_density'] = data.get('traffic_density', 0.0)
         item['peak_vehicle_count'] = data.get('peak_vehicle_count', 0)
         item['road_name'] = data.get('road_name', '')

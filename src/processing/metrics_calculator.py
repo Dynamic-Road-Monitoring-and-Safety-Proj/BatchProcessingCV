@@ -12,7 +12,7 @@ if _project_root not in sys.path:
     sys.path.insert(0, _project_root)
 
 from src.config.processing_config import ProcessingConfig
-from src.processing.road_scores import congestion_level
+from src.processing.road_scores import congestion_level, vehicle_class_key
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -109,6 +109,12 @@ class MetricsCalculator:
         damage_percentage = (total_damage_area / frame_area) * 100
         return min(damage_percentage, 100.0)
     
+    @staticmethod
+    def vehicles_per_frame(detailed: Dict[str, float], frames: int) -> Dict[str, float]:
+        """Detections summed over frames -> average number of each class visible per frame."""
+        frames = max(int(frames or 0), 1)
+        return {k: round(float(v) / frames, 3) for k, v in (detailed or {}).items()}
+
     def classify_vehicle_composition(
         self,
         detections: Dict[str, int]
@@ -142,8 +148,9 @@ class MetricsCalculator:
             # Normalize class name (handle hyphens and spaces)
             class_normalized = class_name.lower().replace('-', ' ').replace('_', ' ')
             
-            # Store detailed count
-            detailed_counts[class_name] = count
+            # Store detailed count under one spelling per class ('Auto-Rickshaw' -> 'auto_rickshaw')
+            key = vehicle_class_key(class_name)
+            detailed_counts[key] = detailed_counts.get(key, 0) + count
             
             # Classify into categories
             classified = False

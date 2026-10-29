@@ -137,7 +137,7 @@ class TableSchema:
                 'medium': 0.0,
                 'heavy': 0.0
             },
-            'vehicle_detailed': {  # All 9 classes from CV model
+            'vehicle_detailed': {  # All 9 classes from CV model: vehicles of that class per frame
                 'car': 0,
                 'motorcycle': 0,
                 'bicycle': 0,

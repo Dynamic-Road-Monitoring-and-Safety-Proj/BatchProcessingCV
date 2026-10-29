@@ -66,3 +66,19 @@ def test_unknown_speed_is_not_averaged_in_as_zero():
     assert second['congestion_level'] == 'low'
     third = agg.aggregate_congestion_metrics(second, {'traffic_density': 0.2})
     assert float(third['velocity_avg']) == 50.0
+
+
+def test_vehicle_breakdown_is_per_frame_with_one_spelling():
+    from src.config.processing_config import ProcessingConfig
+    from src.processing.metrics_calculator import MetricsCalculator
+    mc = MetricsCalculator(ProcessingConfig())
+    comp = mc.classify_vehicle_composition({'Car': 20, 'Auto-Rickshaw': 10, 'Bicycle': 10})
+    assert comp['detailed'] == {'car': 20, 'auto_rickshaw': 10, 'bicycle': 10}
+    per_frame = mc.vehicles_per_frame(comp['detailed'], 20)
+    assert per_frame == {'car': 1.0, 'auto_rickshaw': 0.5, 'bicycle': 0.5}
+
+    agg = _aggregator()
+    old = {'hex_id': 'h', 'vehicle_detailed': {'Bicycle': 1.0, 'bicycle': 0.0}, 'event_count': 1}
+    merged = agg.aggregate_congestion_metrics(old, {'vehicle_detailed': {'bicycle': 1.0}})
+    assert 'Bicycle' not in merged['vehicle_detailed']
+    assert float(merged['vehicle_detailed']['bicycle']) == 1.0
