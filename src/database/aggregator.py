@@ -254,11 +254,11 @@ class MetricsAggregator:
             existing_peak_events = n if existing_item.get('peak_hour_flag') else 0
         peak_hour_events = int(existing_peak_events) + (1 if new_data.get('peak_hour_flag') else 0)
         
-        # Re-evaluate congestion_level from the aggregated speed AND density, with the same
+        # Re-evaluate congestion_level from the merged vehicle counts (and speed), with the same
         # rule a single clip is labelled by (src/processing/road_scores.py)
         recalc_congestion = congestion_level(
             float(aggregated_velocity) if aggregated_velocity is not None else None,
-            float(aggregated_density))
+            float(aggregated_density), float(peak_vehicle_count))
         
         # Create updated item
         updated_item = {

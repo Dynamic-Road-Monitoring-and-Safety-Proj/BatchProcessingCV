@@ -395,7 +395,8 @@ class PatrolProcessor:
                 'total_vehicle_count': int(agg.get('total_vehicle_count', 0)),
                 'peak_vehicle_count': int(agg.get('peak_vehicle_count', 0)),
                 'congestion_level': self.bp.metrics_calculator.calculate_congestion_level(
-                    item['speed_kmh'], vehicle_density=float(agg.get('traffic_density', 0.0))),
+                    item['speed_kmh'], vehicle_density=float(agg.get('traffic_density', 0.0)),
+                    peak_vehicles=float(agg.get('peak_vehicle_count', 0))),
                 'roughness_index': derived.get('roughness_index', 0),
                 'ride_comfort_score': derived.get('ride_comfort_score', 50),
                 'spike_index': derived.get('spike_index', 0),
@@ -582,7 +583,8 @@ class PatrolProcessor:
             'road_name': road_name,
             'peak_hour_flag': self.cfg.is_peak_hour(event['hour_ist']),
             'congestion_level': self.bp.metrics_calculator.calculate_congestion_level(
-                velocity, vehicle_density=agg.get('traffic_density', 0.0)),
+                velocity, vehicle_density=agg.get('traffic_density', 0.0),
+                peak_vehicles=agg.get('peak_vehicle_count', 0)),
             'location': location,
             'videos': [video_uri] if video_uri else [],
         })

@@ -80,7 +80,8 @@ def rescore_congestion(item):
         # Older rows: detections summed over frames -> scale to vehicles per frame
         detailed = {k: v * per_frame / total for k, v in detailed.items()}
     sets = {
-        'congestion_level': congestion_level(num(velocity) if velocity is not None else None, density),
+        'congestion_level': congestion_level(num(velocity) if velocity is not None else None, density,
+                                             num(item.get('peak_vehicle_count'))),
         'vehicle_detailed': {k: dec(v, 3) for k, v in sorted(detailed.items())},
         'velocity_events': item.get('velocity_events', n if velocity is not None else 0),
         'peak_hour_events': item.get('peak_hour_events', n if item.get('peak_hour_flag') else 0),

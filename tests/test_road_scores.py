@@ -29,18 +29,20 @@ def test_damage_classes_reachable():
     assert damage_class(damage_severity(6, 0.14, 95)) == 'severe'
 
 
-def test_congestion_by_speed_and_density():
-    assert congestion_level(10, 2.0) == 'high'
-    assert congestion_level(10, 0.5) == 'medium'      # slow but empty road is not a jam
-    assert congestion_level(30, 2.0) == 'medium'
-    assert congestion_level(60, 6.0) == 'medium'      # fast but crowded
-    assert congestion_level(60, 2.0) == 'low'
+def test_traffic_comes_from_vehicles_seen_not_own_speed():
+    assert congestion_level(10, 0.0, 0) == 'low'      # empty road, recording car slow
+    assert congestion_level(None, 0.0, 0) == 'low'
+    assert congestion_level(18, 1.5, 2) == 'low'      # one or two cars ahead
+    assert congestion_level(18, 2.7, 3) == 'low'
 
 
-def test_unknown_speed_uses_density_only():
-    assert congestion_level(None, 0.2) == 'low'
-    assert congestion_level(None, 2.0) == 'medium'
-    assert congestion_level(None, 6.0) == 'high'
+def test_queues_and_crowded_roads():
+    assert congestion_level(21, 2.4, 4) == 'medium'   # slow queue at a junction
+    assert congestion_level(60, 2.4, 4) == 'low'      # same count, moving freely
+    assert congestion_level(50, 3.2, 4) == 'medium'
+    assert congestion_level(None, 1.0, 5) == 'medium'
+    assert congestion_level(40, 6.5, 8) == 'high'
+    assert congestion_level(10, 4.2, 7) == 'high'     # crowded and crawling
 
 
 def test_vehicle_class_names():
@@ -63,7 +65,7 @@ def test_unknown_speed_is_not_averaged_in_as_zero():
     assert 'velocity_avg' not in first
     second = agg.aggregate_congestion_metrics(first, {'velocity_avg': 50.0, 'traffic_density': 0.2})
     assert float(second['velocity_avg']) == 50.0
-    assert second['congestion_level'] == 'low'
+    assert second['congestion_level'] == 'low'   # 0.2 vehicles per frame
     third = agg.aggregate_congestion_metrics(second, {'traffic_density': 0.2})
     assert float(third['velocity_avg']) == 50.0
 

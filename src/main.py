@@ -609,7 +609,8 @@ class BatchProcessor:
             velocity_avg = sensor_data.get('velocity_avg') or None   # 0 = no speed readings = unknown
             traffic_density = aggregated.get('traffic_density', 0.0)
             congestion_level = self.metrics_calculator.calculate_congestion_level(
-                velocity_avg, vehicle_density=traffic_density
+                velocity_avg, vehicle_density=traffic_density,
+                peak_vehicles=aggregated.get('peak_vehicle_count', 0)
             )
             
             # Get vehicle composition with detailed breakdown

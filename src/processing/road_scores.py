@@ -4,7 +4,7 @@ and a hexagon are always scored and labelled by the same rules.
 
 Scales (what the dashboard reads):
     damage_severity_score   0-100   (good < 30, moderate 30-69, severe >= 70)
-    congestion_level        low | medium | high
+    congestion_level        low | medium | high (from vehicles visible, see congestion_level)
 """
 
 from typing import Dict, Optional
@@ -19,8 +19,16 @@ MAX_AREA_POINTS = 30.0        # 3 points per % of the picture covered by damage,
 POINTS_PER_AREA_PCT = 3.0
 MAX_FREQUENCY_POINTS = 20.0   # share of frames with damage: 100 % = 20
 
-VELOCITY_HIGH_BELOW = 20.0    # km/h
-VELOCITY_MEDIUM_BELOW = 40.0  # km/h
+# Traffic levels, in vehicles visible per frame (average / most in one frame). Calibrated on the
+# AI Patrol clips: 1-2 cars ahead is light traffic; a queue of ~5 at a junction is medium.
+HIGH_DENSITY = 6.0
+HIGH_PEAK = 10
+MEDIUM_DENSITY = 3.0
+MEDIUM_PEAK = 5
+QUEUE_DENSITY = 2.0      # a slow queue: this many on average ...
+QUEUE_PEAK = 4           # ... and this many at once ...
+QUEUE_SPEED_KMH = 30.0   # ... while the recording car is below this speed
+CRAWL_SPEED_KMH = 15.0
 
 
 def damage_severity(objects: float, area_fraction: float, frequency_pct: float) -> float:
@@ -47,31 +55,24 @@ def damage_class(severity: float) -> str:
     return 'good'
 
 
-def congestion_level(velocity_kmh: Optional[float], density: float = 0.0) -> str:
+def congestion_level(velocity_kmh: Optional[float], density: float = 0.0, peak: float = 0.0) -> str:
     """
-    Traffic level from the recording vehicle's speed and vehicles per frame.
+    Traffic level from the vehicles the camera sees, not from how fast the recording car drove
+    (it slows for turns, signals and bad roads on an empty street, too).
 
-    velocity_kmh None means the speed is unknown (no GPS speed); then density alone decides.
+    Args:
+        velocity_kmh: recording vehicle's speed; None = unknown. Only used to tell a queue from
+                      a road with a few cars on it.
+        density: average vehicles visible per analysed frame
+        peak: most vehicles visible in one frame
     """
-    if velocity_kmh is None:
-        if density > 5.0:
-            return 'high'
-        return 'medium' if density >= 1.0 else 'low'
-
-    if velocity_kmh < VELOCITY_HIGH_BELOW:
-        level = 'high'
-    elif velocity_kmh < VELOCITY_MEDIUM_BELOW:
-        level = 'medium'
-    else:
-        level = 'low'
-    if density <= 0:
-        return level
-    # A sparse road at low speed is not a jam; a crowded road at speed is busier than "low"
-    if density < 1.0 and level == 'high':
+    slow = velocity_kmh is not None and velocity_kmh < QUEUE_SPEED_KMH
+    crawling = velocity_kmh is not None and velocity_kmh < CRAWL_SPEED_KMH
+    if density >= HIGH_DENSITY or peak >= HIGH_PEAK or (density >= MEDIUM_DENSITY + 1 and crawling):
+        return 'high'
+    if density >= MEDIUM_DENSITY or peak >= MEDIUM_PEAK or (density >= QUEUE_DENSITY and peak >= QUEUE_PEAK and slow):
         return 'medium'
-    if density > 5.0 and level == 'low':
-        return 'medium'
-    return level
+    return 'low'
 
 
 def vehicle_class_key(name: str) -> str:

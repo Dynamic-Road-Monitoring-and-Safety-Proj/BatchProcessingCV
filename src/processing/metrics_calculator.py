@@ -183,13 +183,14 @@ class MetricsCalculator:
     def calculate_congestion_level(
         self,
         velocity: Optional[float],
-        vehicle_density: float = 0.0
+        vehicle_density: float = 0.0,
+        peak_vehicles: float = 0.0
     ) -> str:
         """
-        Traffic level ("high" / "medium" / "low") from speed and vehicles per frame.
-        velocity None = speed unknown (density decides). Same rule as the hex aggregator.
+        Traffic level ("high" / "medium" / "low") from vehicles visible per frame (average and peak);
+        speed (None = unknown) only separates a slow queue from light traffic. Same rule as the aggregator.
         """
-        return congestion_level(velocity, vehicle_density)
+        return congestion_level(velocity, vehicle_density, peak_vehicles)
     
     def aggregate_frame_metrics(
         self,
