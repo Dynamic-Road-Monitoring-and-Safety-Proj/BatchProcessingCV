@@ -44,8 +44,14 @@ measurements into labels. The rules live in `src/processing/road_scores.py` and
 ### `road_coverage`
 
 `roughness_index`, `spike_index`, `jerk_magnitude`, `ride_comfort_score`, `speed_avg_kmh` (sample-weighted over
-device-days), `passes` (device-days), `pothole_flags` (phone bump detector), `road_quality`:
-roughness <= 0.45 smooth, <= 0.80 fair, above rough.
+device-days), `passes` (device-days), `pothole_flags` (phone bump detector).
+
+`bumpiness` = roughness / what the same drive typically reads at that speed (robust straight-line fit over
+the drive's cells; 1 = usual), and `bumpiness_level`: normal (<= 1.3), bumpier (<= 1.8), very_bumpy. This is
+what the dashboard shows. It says how bumpy the ride felt (joints and speed breakers count), not whether the
+road is damaged: absolute roughness depends on the phone mount, vehicle, sample rate (1.5-250 Hz seen) and
+speed, and checked against video it could not tell good roads from bad. `road_quality` (roughness <= 0.45
+smooth, <= 0.80 fair, above rough) is kept for compatibility only.
 
 ## Rules
 
@@ -62,9 +68,22 @@ scores 99 (severe); one small pothole seen briefly scores about 12 (good).
 
 ### Traffic level
 
-Speed < 20 km/h high, < 40 medium, else low. Then, with vehicles per frame (density): density < 1 turns
-high into medium, density > 5 turns low into medium. Unknown speed: density > 5 high, >= 1 medium, else low.
-The same rule labels a single clip and a merged cell.
+From the vehicles the camera sees, not the recording car's speed (it slows for turns, signals and bad roads
+on empty streets too). density = average vehicles visible per frame, peak = most in one frame:
+
+- high: density >= 6, or peak >= 10, or density >= 4 while the recording car is under 15 km/h
+- medium: density >= 3, or peak >= 5, or a slow queue (density >= 2, peak >= 4, under 30 km/h)
+- low: everything else (1-2 cars ahead is light traffic)
+
+The same rule labels a single clip and a merged cell. Known model limits: parked cars close to the camera
+are counted, and the vehicle model often calls a white sedan "Bus".
+
+### Damage detections that are dropped before counting
+
+Checked on hand-labelled AI Patrol clips (`filter_damage_boxes` in `src/models/detection_model.py`):
+boxes ending above 45 % of the frame height (sky, signboards), tall (> 12 %) and wide (> 15 %) boxes on the
+bottom edge (dashboard and its windscreen reflection), and cracks under 0.50 confidence (texture, shadows,
+lane paint).
 
 ### Ride metrics (sensor window or hexagon)
 
@@ -85,4 +104,6 @@ Labels are recomputed from the merged values with the rules above.
 
 ### Re-scoring stored rows
 
-After a rule change run `python tools/rescore_hex_tables.py` (dry run) and `--apply` (backs up first).
+After a scoring-rule change run `python tools/rescore_hex_tables.py` (dry run) and `--apply` (backs up first).
+After a detector change, redo everything from the uploads: `tools/rebuild_from_uploads.py` (offline, writes a
+local copy of all tables) then `tools/apply_rebuild.py` (compare; `--apply` backs up, then writes).
