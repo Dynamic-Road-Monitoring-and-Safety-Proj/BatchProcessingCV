@@ -80,3 +80,5 @@ test_dynamodb.py
 test_full_pipeline.py
 test_s3_connection.py
 test_video_processing.py
+# Local backups written by tools/rescore_hex_tables.py
+rescore_backups/
