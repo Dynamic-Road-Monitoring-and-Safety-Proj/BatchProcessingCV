@@ -434,22 +434,13 @@ class SensorAnalyzer:
             return 0.0
 
     def calculate_ride_comfort_score(self, sensor_metrics: Dict[str, float]) -> float:
+        """0-100, 100 = smooth. Weights and scales: ProcessingConfig.ride_comfort_weights / _scales."""
         try:
             weights = self.config.ride_comfort_weights
-            # Normalization divisors calibrated to realistic ranges after gravity removal:
-            #  roughness_index (RMS of accel-magnitude deltas): typical 0.1-5.0
-            #  spike_index: already 0-1 ratio
-            #  vertical_displacement (gravity-removed peak): typical 0.001-0.5 m
-            #  jerk_magnitude (mean abs diff of accel magnitude): typical 0.1-3.0
-            roughness_norm = min(sensor_metrics.get('roughness_index', 0) / 5.0, 1.0)
-            spike_norm = sensor_metrics.get('spike_index', 0)
-            displacement_norm = min(sensor_metrics.get('vertical_displacement', 0) / 0.5, 1.0)
-            jerk_norm = min(sensor_metrics.get('jerk_magnitude', 0) / 3.0, 1.0)
-            discomfort = (
-                weights['roughness_index'] * roughness_norm +
-                weights['spike_index'] * spike_norm +
-                weights['vertical_displacement'] * displacement_norm +
-                weights['jerk_magnitude'] * jerk_norm
+            scales = self.config.ride_comfort_scales
+            discomfort = sum(
+                w * min(max(float(sensor_metrics.get(k, 0) or 0), 0.0) / scales[k], 1.0)
+                for k, w in weights.items()
             )
             return max(0.0, min(100.0, (1.0 - discomfort) * 100))
         except Exception:

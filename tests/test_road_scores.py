@@ -101,3 +101,16 @@ def test_peak_hour_needs_half_the_visits():
     assert item['peak_hour_flag'] is True          # 1 of 2
     item = agg.aggregate_congestion_metrics(item, {'velocity_avg': 30.0, 'peak_hour_flag': False})
     assert item['peak_hour_flag'] is False         # 1 of 3
+
+
+def test_ride_comfort_follows_roughness_bands():
+    from src.config.processing_config import ProcessingConfig
+    from src.processing.sensor_analyzer import SensorAnalyzer
+    sa = SensorAnalyzer(ProcessingConfig())
+    typical = {'spike_index': 0.025, 'jerk_magnitude': 0.35}
+    smooth = sa.calculate_ride_comfort_score({'roughness_index': 0.3, **typical})
+    fair = sa.calculate_ride_comfort_score({'roughness_index': 0.6, **typical})
+    rough = sa.calculate_ride_comfort_score({'roughness_index': 1.2, **typical})
+    assert smooth >= 75 > fair >= 60 > rough
+    # a huge (drifted) vertical displacement no longer changes the score
+    assert sa.calculate_ride_comfort_score({'roughness_index': 0.3, 'vertical_displacement': 16.8, **typical}) == smooth

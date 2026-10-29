@@ -119,12 +119,19 @@ class ProcessingConfig:
     roughness_smooth_max: float = 0.45
     roughness_fair_max: float = 0.80
 
-    # Ride comfort scoring weights
+    # Ride comfort = 100 x (1 - sum(weight x min(value / scale, 1))). Scales are set to where a
+    # road feels very rough on real phone data (roughness: smooth <= 0.45, rough > 0.80), so a
+    # smooth road scores about 75-90 and a rough one under about 65. Vertical displacement is
+    # not used: integrating the accelerometer twice drifts to metres on a few seconds of data.
     ride_comfort_weights: Dict[str, float] = field(default_factory=lambda: {
-        'roughness_index': 0.3,
-        'spike_index': 0.25,
-        'vertical_displacement': 0.2,
-        'jerk_magnitude': 0.25
+        'roughness_index': 0.7,
+        'spike_index': 0.15,
+        'jerk_magnitude': 0.15
+    })
+    ride_comfort_scales: Dict[str, float] = field(default_factory=lambda: {
+        'roughness_index': 2.0,   # m/s^2
+        'spike_index': 0.1,       # share of samples
+        'jerk_magnitude': 1.5     # m/s^2 per sample
     })
     
     @classmethod
