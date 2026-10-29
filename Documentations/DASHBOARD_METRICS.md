@@ -1,325 +1,88 @@
 # Dashboard Metrics Reference
 
-Quick reference for all metrics available in DynamoDB for dashboard visualization.
+What the pipeline stores for the dashboard (web_v2), with units and the rules that turn
+measurements into labels. The rules live in `src/processing/road_scores.py` and
+`SensorAnalyzer.calculate_ride_comfort_score`; this file only describes them.
 
-## DynamoDB Tables
+## Tables
 
-### Table 1: `road_damage_YYYYMMDD`
+| Table | One row per | H3 resolution |
+|---|---|---|
+| `road_{city}_damage` | hexagon where a clip or pothole photo was taken | 10 (~66 m edge) |
+| `road_{city}_congestion` | hexagon where a clip was taken | 12 (~9 m edge) |
+| `road_coverage` | hexagon driven, from the continuous sensor log | 10 |
+| `road_patrol_events` | AI Patrol clip or detection photo | - |
+| `road_device_days` | phone per capture day | - |
+| `road_processed_videos` | processed file (checkpoint + per-clip report) | - |
 
-| Metric | Type | Description | Dashboard Use |
-|--------|------|-------------|---------------|
-| **hex_id** | String | H3 hexagon ID | Map visualization key |
-| **location** | Object | `{lat, lon, hex_center, hex_boundary}` | Map markers, boundaries |
-| **damage_severity_score** | Float (0-100) | Composite damage score | **Heatmap colors** 🔥 |
-| **damage_frequency** | Float (0-100) | % of frames with damage | Gauge charts |
-| **road_damage_area_avg** | Float | Average damage coverage | Area charts |
-| **total_potholes** | Integer | Count of pothole detections | Bar charts |
-| **total_cracks** | Integer | Count of crack detections | Bar charts |
-| **pothole_events_count** | Integer | Merged sensor+video events | **Critical alerts** ⚠️ |
-| **sensor_metrics** | Object | Accelerometer/gyroscope data | Ride quality charts |
-| **derived_metrics** | Object | Roughness, comfort scores | Quality indicators |
-| **event_count** | Integer | Number of updates (videos) | Data confidence |
-| **last_updated** | DateTime | Last processed timestamp | Freshness indicator |
+### `road_{city}_damage`
 
----
+| Field | Unit / range | Meaning |
+|---|---|---|
+| `damage_severity_score` | 0-100 | see *Damage severity* below; mean over visits |
+| `prophet_classification` | good / moderate / severe | from severity: < 30 good, 30-69 moderate, >= 70 severe (historic name, no Prophet model) |
+| `total_potholes`, `total_cracks` | count | most visible at once in each clip/photo, **added up over visits** (a pothole filmed on two visits counts twice) |
+| `road_damage_area_avg` | 0-1 fraction | average share of the picture covered by damage boxes |
+| `damage_frequency` | 0-100 % | share of analysed frames with any damage |
+| `pothole_events_count` | count | visits where the motion sensor also triggered |
+| `derived_metrics` | see *Ride metrics* | sensor window of +-2 s around each event, mean over visits |
+| `event_count` | count | clips/photos merged into the cell |
 
-### Table 2: `road_congestion_YYYYMMDD`
+### `road_{city}_congestion`
 
-| Metric | Type | Description | Dashboard Use |
-|--------|------|-------------|---------------|
-| **hex_id** | String | H3 hexagon ID | Map visualization key |
-| **location** | Object | `{lat, lon}` | Map markers |
-| **traffic_density** | Float | Vehicles per frame | **Traffic heatmap** 🚗 |
-| **peak_vehicle_count** | Integer | Max vehicles in single frame | Congestion hotspots |
-| **vehicle_count_avg** | Float | Average vehicles per frame | Trend analysis |
-| **velocity_avg** | Float | Average speed (km/h) | Speed map overlay |
-| **congestion_level** | String | `high/medium/low` | **Color coding** 🚦 |
-| **vehicle_composition** | Object | `{light: %, medium: %, heavy: %}` | **Pie charts** 📊 |
-| **vehicle_detailed_counts** | Object | Per-class counts (9 classes) | **Stacked bar charts** |
-| **road_name** | String | Geocoded road name | Location labels |
-| **peak_hour_flag** | Boolean | During rush hour? | Time-based filtering |
-| **event_count** | Integer | Number of updates | Data confidence |
-| **last_updated** | DateTime | Last processed timestamp | Freshness indicator |
+| Field | Unit / range | Meaning |
+|---|---|---|
+| `velocity_avg` | km/h | GPS speed of the **recording vehicle**, mean over visits that had a speed; absent = unknown |
+| `vehicle_count_avg`, `traffic_density` | vehicles per frame | average vehicles visible in an analysed frame |
+| `peak_vehicle_count` | count | most vehicles in one frame, max over visits |
+| `vehicle_composition` | % (sums to 100) | light: car, motorcycle, bicycle, cycle_rickshaw; medium: auto_rickshaw, e_rickshaw, bus; heavy: truck, tractor |
+| `vehicle_detailed` | vehicles per frame | per class, lower_snake_case keys; sums to `vehicle_count_avg` |
+| `congestion_level` | low / medium / high | see *Traffic level* |
+| `peak_hour_flag` | bool | at least half the visits were 7-10 or 17-20 IST (`peak_hour_events` / `event_count`) |
+| `velocity_events`, `peak_hour_events` | count | visits with a speed / at peak hour |
 
----
+### `road_coverage`
 
-## JSON Output Structure
+`roughness_index`, `spike_index`, `jerk_magnitude`, `ride_comfort_score`, `speed_avg_kmh` (sample-weighted over
+device-days), `passes` (device-days), `pothole_flags` (phone bump detector), `road_quality`:
+roughness <= 0.45 smooth, <= 0.80 fair, above rough.
 
-### Event Result (`events/YYYY-MM-DD/{device_id}.json`)
+## Rules
 
-```json
-{
-  "event_id": "test_device_2025-12-19T10:30:00",
-  "device_id": "test_device",
-  "timestamp": "2025-12-19T10:30:00",
-  "date": "12-11-2025",
-  "video_name": "2025-11-12_10-37-18.mp4",
-  
-  "location": {
-    "lat": 30.632271,
-    "lon": 76.725188,
-    "hex_id": "891f1d48edfffff",
-    "hex_center": [30.632, 76.725],
-    "hex_boundary": [[...], ...],
-    "h3_resolution": 9
-  },
-  
-  "video_metadata": {
-    "duration_seconds": 13.75,
-    "total_frames": 55,
-    "fps": 4.0,
-    "frames_analyzed": 55
-  },
-  
-  "aggregated_metrics": {
-    "total_detections": {
-      "Car": 145,
-      "motorcycle": 30,
-      "Bus": 12,
-      "Truck": 5
-    },
-    "total_vehicle_count": 192,
-    "total_vehicle_count_avg": 2.64,
-    "peak_vehicle_count": 5,
-    "traffic_density": 2.64,
-    "vehicle_coverage_avg": 0.0646,
-    
-    "road_damage_counts": {
-      "potholes": 25,
-      "road_cracks": 3,
-      "barricades": 0,
-      "bad_road": 0
-    },
-    "total_damage_count": 28,
-    "road_damage_area_avg": 0.0099,
-    "damage_severity_score": 25.5,
-    "damage_frequency": 45.0,
-    "frames_with_damage": 25,
-    
-    "frames_processed": 55
-  },
-  
-  "sensor_data": {
-    "sensor_averages": {
-      "acc_x_avg": -0.15,
-      "acc_y_avg": 0.25,
-      ...
-    },
-    "derived_metrics": {
-      "roughness_index": 2.5,
-      "ride_comfort_score": 65.0,
-      ...
-    },
-    "velocity_avg": 25.5,
-    "location": {"lat": 30.632, "lon": 76.725}
-  },
-  
-  "pothole_events": [
-    {
-      "trigger_time": "2025-11-12 10:37:18.012",
-      "video_frame": 45,
-      "detections": [...],
-      "dashboard_metrics": {
-        "validation_score": 0.85,
-        "roughness_index": 3.2,
-        "severity": "High"
-      }
-    }
-  ],
-  
-  "frames": [...]  // Per-frame detections
-}
+### Damage severity (0-100), per clip or photo
+
+```
+severity = min(objects x 10, 50)            # potholes + cracks + broken road visible at once
+         + min(area_% x 3, 30)              # average % of the picture covered
+         + frequency_% / 100 x 20           # share of frames with damage
 ```
 
----
+A cell's severity is the mean over its visits. 6 potholes covering 14 % of the picture in 95 % of frames
+scores 99 (severe); one small pothole seen briefly scores about 12 (good).
 
-## Dashboard Visualization Ideas
+### Traffic level
 
-### 1. **Map View** 🗺️
+Speed < 20 km/h high, < 40 medium, else low. Then, with vehicles per frame (density): density < 1 turns
+high into medium, density > 5 turns low into medium. Unknown speed: density > 5 high, >= 1 medium, else low.
+The same rule labels a single clip and a merged cell.
 
-#### Traffic Heatmap
-- Color hexagons by `traffic_density`
-- Red (>5), Yellow (2-5), Green (<2)
-- Show `road_name` on hover
-- Filter by `peak_hour_flag`
+### Ride metrics (sensor window or hexagon)
 
-#### Damage Heatmap
-- Color hexagons by `damage_severity_score`
-- Red (>70), Orange (40-70), Yellow (<40)
-- Show `total_potholes` on hover
-- Click to view `pothole_events`
+| Metric | Unit | Meaning |
+|---|---|---|
+| `roughness_index` | m/s^2 | RMS of the change in acceleration magnitude between 100 ms samples |
+| `spike_index` | 0-1 | share of samples more than 2 standard deviations above the mean |
+| `jerk_magnitude` | m/s^2 per sample | mean absolute change in acceleration magnitude |
+| `vertical_displacement` | m | double-integrated vertical acceleration; drifts, **not used** in comfort |
+| `ride_comfort_score` | 0-100 | `100 x (1 - 0.7 min(roughness/2, 1) - 0.15 min(spike/0.1, 1) - 0.15 min(jerk/1.5, 1))` |
 
-#### Hexagon Boundaries
-- Draw polygons using `hex_boundary`
-- Visualize exact coverage area
-- Overlay with road network
+Smooth roads score about 75-90, fair about 60-75, rough below about 65.
 
----
+### Merging visits into a cell
 
-### 2. **Vehicle Composition** 🚗
+Averages are plain running means over `event_count` visits; counts are added; the last 5 video links are kept.
+Labels are recomputed from the merged values with the rules above.
 
-#### Pie Chart (3 categories)
-```javascript
-{
-  light: vehicle_composition.light,   // %
-  medium: vehicle_composition.medium, // %
-  heavy: vehicle_composition.heavy    // %
-}
-```
+### Re-scoring stored rows
 
-#### Bar Chart (9 classes)
-```javascript
-vehicle_detailed_counts = {
-  "Car": 145,
-  "motorcycle": 30,
-  "Bus": 12,
-  "Auto-Rickshaw": 8,
-  "Bicycle": 15,
-  ...
-}
-```
-
----
-
-### 3. **Damage Analysis** 🚧
-
-#### Severity Gauge
-- Display `damage_severity_score` (0-100)
-- Zones: Safe (0-30), Moderate (30-60), Critical (60-100)
-
-#### Damage Frequency
-- Line chart: `damage_frequency` over time
-- Compare different roads/hexagons
-
-#### Pothole Hotspots
-- Table: Top hexagons by `total_potholes`
-- Map: Mark hexagons with `pothole_events_count > 2`
-
----
-
-### 4. **Traffic Analysis** 🚦
-
-#### Congestion Timeline
-- Line chart: `vehicle_count_avg` by hour
-- Mark `peak_hour_flag` periods
-
-#### Speed Map
-- Color code by `velocity_avg`
-- Green (>40 km/h), Yellow (20-40), Red (<20)
-- Correlate with `congestion_level`
-
-#### Peak Traffic
-- Identify hexagons with `peak_vehicle_count > 10`
-- Show during rush hours (7-10 AM, 5-8 PM)
-
----
-
-### 5. **Multi-Metric Dashboard** 📊
-
-#### Road Quality Score Card
-```javascript
-{
-  "Damage Severity": damage_severity_score,
-  "Ride Comfort": sensor_data.derived_metrics.ride_comfort_score,
-  "Roughness": sensor_data.derived_metrics.roughness_index,
-  "Pothole Events": pothole_events_count
-}
-```
-
-#### Traffic Status Card
-```javascript
-{
-  "Traffic Density": traffic_density,
-  "Avg Speed": velocity_avg,
-  "Congestion": congestion_level,
-  "Heavy Vehicle %": vehicle_composition.heavy
-}
-```
-
----
-
-### 6. **Time-Series Analysis** 📈
-
-#### Trends Over Time
-- Query multiple `YYYYMMDD` tables
-- Plot metrics by date
-- Identify degrading roads (increasing `damage_severity_score`)
-- Spot growing congestion (increasing `traffic_density`)
-
----
-
-## DynamoDB Query Examples
-
-### Get High Damage Areas
-```python
-response = table.scan(
-    FilterExpression='damage_severity_score > :threshold',
-    ExpressionAttributeValues={':threshold': Decimal('70')}
-)
-```
-
-### Get Congested Hexagons
-```python
-response = table.scan(
-    FilterExpression='traffic_density > :density AND congestion_level = :level',
-    ExpressionAttributeValues={
-        ':density': Decimal('5'),
-        ':level': 'high'
-    }
-)
-```
-
-### Get Heavy Vehicle Routes
-```python
-response = table.scan(
-    FilterExpression='vehicle_composition.heavy > :pct',
-    ExpressionAttributeValues={':pct': Decimal('30')}
-)
-```
-
-### Get Pothole Event Clusters
-```python
-response = table.scan(
-    FilterExpression='pothole_events_count >= :count',
-    ExpressionAttributeValues={':count': 2}
-)
-```
-
----
-
-## Metric Calculations
-
-### Damage Severity Score
-```python
-score = min(100, (avg_damage_area * 1000) + (damage_density * 10))
-```
-- Higher area coverage = higher score
-- More frequent damage = higher score
-- Capped at 100
-
-### Traffic Density
-```python
-density = total_vehicles / total_frames
-```
-- Vehicles per frame
-- Higher = more congestion
-
-### Damage Frequency
-```python
-frequency = (frames_with_damage / total_frames) * 100
-```
-- % of video showing damage
-- 0-100%
-
----
-
-## Dashboard Priority Metrics
-
-**Most Important for User Impact**:
-1. 🔥 `damage_severity_score` - Road maintenance priority
-2. 🚗 `traffic_density` - Congestion identification
-3. ⚠️ `pothole_events_count` - Validated damage events
-4. 📊 `vehicle_composition` - Traffic pattern analysis
-5. 🗺️ `hex_boundary` - Geographical visualization
-
-Use these to create actionable insights for road authorities! 🎯
+After a rule change run `python tools/rescore_hex_tables.py` (dry run) and `--apply` (backs up first).
