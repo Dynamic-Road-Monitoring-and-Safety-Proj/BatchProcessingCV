@@ -24,6 +24,7 @@ from src.config import AWSConfig, ProcessingConfig, PreferencesManager
 from src.data import S3Manager, LocalStorageManager
 from src.processing import VideoProcessor, MetricsCalculator, SensorAnalyzer, LocationUtils, EventMerger, VideoAnnotator
 from src.processing.city_location_utils import CityLocationUtils
+from src.processing.road_scores import damage_severity, damage_class, SEVERITY_MODERATE, SEVERITY_SEVERE
 from src.database import DynamoDBManager, MetricsAggregator
 from src.models import DetectionModel, ProphetModel
 from src.utils import setup_logger, get_logger
@@ -558,12 +559,7 @@ class BatchProcessor:
             
             # Calculate prophet_classification from damage severity score
             damage_severity = aggregated.get('damage_severity_score', 0.0)
-            if damage_severity >= 70:
-                prophet_class = 'severe'
-            elif damage_severity >= 30:
-                prophet_class = 'moderate'
-            else:
-                prophet_class = 'good'
+            prophet_class = damage_class(damage_severity)
             
             damage_data = {
                 'sensor_metrics': sensor_data.get('sensor_averages', {}),
@@ -667,9 +663,9 @@ class BatchProcessor:
             pothole_events_count = len(event_result.get('pothole_events', []))
             
             # Road condition: "good" if no potholes + calm sensor, else "moderate" / "bad"
-            if damage_severity >= 50 or pothole_count >= 3:
+            if damage_severity >= SEVERITY_SEVERE or pothole_count >= 3:
                 road_condition = 'bad'
-            elif damage_severity >= 20 or pothole_count >= 1 or comfort < 40:
+            elif damage_severity >= SEVERITY_MODERATE or pothole_count >= 1 or comfort < 40:
                 road_condition = 'moderate'
             else:
                 road_condition = 'good'
@@ -876,13 +872,13 @@ class BatchProcessor:
         total_vehicles = sum(total_vehicle_counts.values())
         total_damages = sum(peak_dmg.values())
 
-        # Calculate damage severity score (0-100)
-        # Balanced formula: 60% damage area + 40% damage density
+        # Damage severity (0-100): objects visible at once, share of picture covered, share of frames.
+        # total_damage_area per frame is a 0-1 fraction (compute_coverage_fast).
         avg_damage_area = sum(total_damage_areas) / len(total_damage_areas) if total_damage_areas else 0
-        damage_density = total_damages / num_frames if num_frames > 0 else 0
-        # avg_damage_area is a percentage (0-100) of frame covered by damage
-        # damage_density is damage detections per frame (typically 0-10)
-        damage_severity_score = min(100, (avg_damage_area * 0.6) + (damage_density * 10 * 0.4))
+        frames_with_damage = sum(1 for area in total_damage_areas if area > 0)
+        damage_frequency = frames_with_damage / num_frames * 100 if num_frames > 0 else 0
+        damage_objects = peak_dmg['potholes'] + peak_dmg['road_cracks'] + peak_dmg['bad_road']
+        damage_severity_score = damage_severity(damage_objects, avg_damage_area, damage_frequency)
 
         # Traffic density (vehicles per frame)
         traffic_density = total_vehicles / num_frames if num_frames > 0 else 0
@@ -907,8 +903,8 @@ class BatchProcessor:
             'road_damage_area_avg': avg_damage_area,
             'damage_severity_score': round(damage_severity_score, 2),
             'frames_processed': num_frames,
-            'frames_with_damage': sum(1 for area in total_damage_areas if area > 0),
-            'damage_frequency': round((sum(1 for area in total_damage_areas if area > 0) / num_frames * 100), 2) if num_frames > 0 else 0
+            'frames_with_damage': frames_with_damage,
+            'damage_frequency': round(damage_frequency, 2)
         }
     
     def _convert_date_format(self, date_str: str) -> tuple:

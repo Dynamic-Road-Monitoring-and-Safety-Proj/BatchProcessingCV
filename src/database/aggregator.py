@@ -13,6 +13,7 @@ if _project_root not in sys.path:
     sys.path.insert(0, _project_root)
 
 from src.config.processing_config import ProcessingConfig
+from src.processing.road_scores import damage_class
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -146,12 +147,7 @@ class MetricsAggregator:
         
         # Re-evaluate prophet_classification from aggregated severity score
         # rather than blindly taking the most-recent video's classification
-        if aggregated_severity >= 70:
-            prophet_class = 'severe'
-        elif aggregated_severity >= 30:
-            prophet_class = 'moderate'
-        else:
-            prophet_class = 'good'
+        prophet_class = damage_class(aggregated_severity)
         
         # Create updated item
         updated_item = {

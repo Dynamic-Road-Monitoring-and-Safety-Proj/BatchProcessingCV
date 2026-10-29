@@ -39,6 +39,7 @@ from src.processing import sensor_day as sd
 from src.processing import patrol_media as pm
 from src.processing.patrol_sidecar import parse_sidecar, SidecarError
 from src.processing.city_location_utils import CityLocationUtils
+from src.processing.road_scores import damage_class, SEVERITY_MODERATE, SEVERITY_SEVERE
 from src.utils.logger import setup_logger
 
 # Own handler (module loggers from get_logger() have none and would print nothing below WARNING)
@@ -294,9 +295,9 @@ class PatrolProcessor:
         agg = cv['aggregated'] if cv else {}
         severity = float(agg.get('damage_severity_score', 0.0))
         comfort = (window or {}).get('ride_comfort_score', 50.0)
-        if severity >= 50 or server_potholes >= 3 or confidence_level == 'high':
+        if severity >= SEVERITY_SEVERE or server_potholes >= 3 or confidence_level == 'high':
             road_condition = 'bad'
-        elif severity >= 20 or server_potholes >= 1 or comfort < 40 or confidence_level == 'medium':
+        elif severity >= SEVERITY_MODERATE or server_potholes >= 1 or comfort < 40 or confidence_level == 'medium':
             road_condition = 'moderate'
         else:
             road_condition = 'good'
@@ -388,7 +389,7 @@ class PatrolProcessor:
                 'pothole_events_count': 1 if 'sensor' in evidence else 0,
                 'road_damage_area_avg': round(float(agg.get('road_damage_area_avg', 0.0)), 6),
                 'damage_frequency': round(float(agg.get('damage_frequency', 0.0)), 2),
-                'prophet_classification': 'severe' if severity >= 70 else ('moderate' if severity >= 30 else 'good'),
+                'prophet_classification': damage_class(severity),
                 'velocity_avg': item['speed_kmh'] or 0.0,
                 'vehicle_count_avg': round(float(agg.get('total_vehicle_count_avg', 0.0)), 3),
                 'total_vehicle_count': int(agg.get('total_vehicle_count', 0)),
@@ -549,7 +550,7 @@ class PatrolProcessor:
             'total_potholes': cv['server_potholes'],
             'total_cracks': agg.get('road_damage_counts', {}).get('road_cracks', 0),
             'pothole_events_count': 1 if ('sensor' in event['trigger_sources']) else 0,
-            'prophet_classification': 'severe' if severity >= 70 else ('moderate' if severity >= 30 else 'good'),
+            'prophet_classification': damage_class(severity),
             'location': location,
             'videos': [video_uri] if video_uri else [],
         })
