@@ -126,8 +126,11 @@ def main():
             row = {lab: c for (g, w, lab), c in labels.items() if g == group and w == when}
             if row:
                 print(f"  {group} {when}: {dict(sorted(row.items(), key=lambda x: str(x[0])))}")
+    # Only AI Patrol rows: rows from the legacy dashcam path (videos/...) are not rebuilt from uploads
+    legacy = {(n, key_of(kind_of(n, args.prefix), it)) for n in stale for it in live[n]
+              if any('/videos/' in str(v) for v in it.get('last_5_videos') or [])}
     moved = [(n, k) for n, keys in stale.items() for k in keys
-             if (kind_of(n, args.prefix), k[0]) in rebuilt_cells]
+             if (kind_of(n, args.prefix), k[0]) in rebuilt_cells and (n, k) not in legacy]
     for n, keys in stale.items():
         m = sum(1 for nn, _ in moved if nn == n)
         print(f"  not produced by the rebuild: {n}: {len(keys)} ({m} filed under another city)  e.g. {keys[:3]}")
