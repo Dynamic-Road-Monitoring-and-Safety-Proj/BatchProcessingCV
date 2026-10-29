@@ -294,6 +294,43 @@ def road_coverage(analyzer: SensorAnalyzer, df: pd.DataFrame, resolution: int = 
     return out
 
 
+def add_relative_bumpiness(hexes: List[Dict[str, Any]], min_hexes: int = 8) -> List[Dict[str, Any]]:
+    """
+    Set 'bumpiness' on each hexagon of ONE drive (device-day): its roughness divided by what this
+    drive typically reads at the same speed (straight-line fit of roughness on speed over the day's
+    hexagons). 1.0 = as bumpy as usual for this drive. Comparing within a drive cancels the phone
+    mount, vehicle and sample rate, which shift raw roughness from day to day by up to 2x.
+    """
+    if not hexes:
+        return hexes
+    rough = np.array([float(h['roughness_index']) for h in hexes])
+    speed = np.array([float(h['speed_avg_kmh']) for h in hexes])
+    typical = np.full(len(hexes), float(np.median(rough)) or 1.0)
+    if len(hexes) >= min_hexes and np.ptp(speed) > 5:
+        # Fit, then refit without the clearly bumpy stretches so they do not raise "typical"
+        use = np.ones(len(hexes), dtype=bool)
+        for _ in range(2):
+            slope, intercept = np.polyfit(speed[use], rough[use], 1)
+            fitted = slope * speed + intercept
+            use = rough <= 1.5 * np.maximum(fitted, 1e-6)
+            if use.sum() < min_hexes:
+                break
+        if slope >= 0 and np.all(fitted > 0):
+            typical = fitted
+    for h, r, t in zip(hexes, rough, typical):
+        h['bumpiness'] = round(float(r / t) if t > 0 else 1.0, 4)
+    return hexes
+
+
+def bumpiness_level(bumpiness: float, bumpier: float = 1.3, very_bumpy: float = 1.8) -> str:
+    """normal / bumpier / very_bumpy compared with the same drive at the same speed."""
+    if bumpiness > very_bumpy:
+        return 'very_bumpy'
+    if bumpiness > bumpier:
+        return 'bumpier'
+    return 'normal'
+
+
 def event_window(analyzer: SensorAnalyzer, df: pd.DataFrame, t_ms: int, half_ms: int = 2000) -> Optional[Dict[str, Any]]:
     """Sensor evidence for rows with |t - t_ms| <= half_ms; None when the log has no rows there."""
     lo, hi = t_ms - half_ms, t_ms + half_ms

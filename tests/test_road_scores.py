@@ -116,3 +116,13 @@ def test_ride_comfort_follows_roughness_bands():
     assert smooth >= 75 > fair >= 60 > rough
     # a huge (drifted) vertical displacement no longer changes the score
     assert sa.calculate_ride_comfort_score({'roughness_index': 0.3, 'vertical_displacement': 16.8, **typical}) == smooth
+
+
+def test_bumpiness_is_relative_to_the_same_drive_and_speed():
+    from src.processing.sensor_day import add_relative_bumpiness, bumpiness_level
+    # a drive whose phone reads 0.4 at 20 km/h and 0.8 at 80 km/h on ordinary road
+    hexes = [{'roughness_index': 0.4 + 0.4 * (v - 20) / 60, 'speed_avg_kmh': v} for v in range(20, 81, 6)]
+    hexes.append({'roughness_index': 0.95, 'speed_avg_kmh': 26})   # much rougher than usual at this speed
+    out = add_relative_bumpiness(hexes)
+    assert bumpiness_level(out[-2]['bumpiness']) == 'normal'        # fast but ordinary road
+    assert bumpiness_level(out[-1]['bumpiness']) == 'very_bumpy'

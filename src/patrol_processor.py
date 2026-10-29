@@ -607,7 +607,7 @@ class PatrolProcessor:
                       'contiguous': csv_info['contiguous'], 'gaps': csv_info['gaps'],
                       'last_part_uploaded': _iso(max(o['last_modified'] for _, o in csv_day.parts)),
                       'status': 'ok'})
-        hexes = sd.road_coverage(self.bp.sensor_analyzer, df, self.cfg.coverage_h3_resolution)
+        hexes = sd.add_relative_bumpiness(sd.road_coverage(self.bp.sensor_analyzer, df, self.cfg.coverage_h3_resolution))
         stats['coverage_hexes'] = len(hexes)
         if hexes:
             self._write_coverage(dt, device, hexes)
@@ -623,12 +623,12 @@ class PatrolProcessor:
             item = existing.get(h['hex_id']) or {'hex_id': h['hex_id'], 'days': {}}
             days = {k: {kk: float(vv) for kk, vv in v.items()} for k, v in (item.get('days') or {}).items()}
             days[day_key] = {k: h[k] for k in ('samples', 'seconds', 'pothole_flags', 'speed_avg_kmh', 'last_ms',
-                                               'roughness_index', 'spike_index', 'vertical_displacement',
+                                               'roughness_index', 'spike_index', 'vertical_displacement', 'bumpiness',
                                                'jerk_magnitude', 'ride_comfort_score')}
             total = sum(d['samples'] for d in days.values()) or 1.0
 
-            def wavg(k):
-                return sum(d[k] * d['samples'] for d in days.values()) / total
+            def wavg(k, default=0.0):
+                return sum(d.get(k, default) * d['samples'] for d in days.values()) / total
 
             city, state = self._city_for(h['lat'], h['lon'], self.cfg.coverage_city_lookup_h3_resolution)
             rough = wavg('roughness_index')
@@ -649,7 +649,9 @@ class PatrolProcessor:
                 'vertical_displacement': round(wavg('vertical_displacement'), 4),
                 'jerk_magnitude': round(wavg('jerk_magnitude'), 4),
                 'ride_comfort_score': round(wavg('ride_comfort_score'), 2),
-                'road_quality': self._road_quality(rough),
+                'road_quality': self._road_quality(rough),   # absolute roughness bands; not shown (unreliable across drives)
+                'bumpiness': round(wavg('bumpiness', 1.0), 3),   # days written before bumpiness count as usual
+                'bumpiness_level': sd.bumpiness_level(wavg('bumpiness', 1.0)),
                 'last_ms': int(max(d['last_ms'] for d in days.values())),
                 'last_updated': now,
             })
