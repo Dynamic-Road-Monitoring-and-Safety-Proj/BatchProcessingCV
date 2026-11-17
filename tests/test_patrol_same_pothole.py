@@ -1,6 +1,5 @@
 """
-A clip and the photos the phone saved while it recorded are one pothole: only one of them
-reaches the hex tables, and the day counts list it once.
+One pothole saved as several clips / photos reaches the hex tables once, and the day counts list it once.
 
     python -m pytest tests/test_patrol_same_pothole.py -q
 """
@@ -13,11 +12,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
-sys.path.insert(0, str(Path(__file__).parent.parent.resolve()))
+ROOT = Path(__file__).parent.parent.resolve()
+sys.path.insert(0, str(ROOT))
 
 from src.data.patrol_keys import PatrolEventKeys
 from src.patrol_processor import PatrolProcessor, _unique_counts
-from src.processing.clip_span import clip_span, covering_clip
 
 DEV = '8431fdf30b7f4b31b6a6185ceb452736'
 DT = '2026-10-01'
@@ -27,17 +26,17 @@ CV = {'aggregated': {'damage_severity_score': 40.0}, 'server_potholes': 1, 'serv
       'knows_manholes': True, 'server_classes': ['pothole'], 'best_iou': 0.5, 'frames': 5}
 
 
-def clip_json(ts=T, pre=4500, post=1500):
+def clip_json(ts=T, pre=7366, post=1500):
     return {"schema_version": 2, "kind": "event_clip", "event_id": f"evt_{ts}", "session_id": "s1", "device_id": DEV,
             "timestamp_ms": ts, "lat": 30.63, "lon": 76.72, "speed_mps": 5.0,
             "triggers": [{"source": "cv", "t_ms": 0, "class": "pothole", "confidence": 0.7}],
             "clip": {"file": "x.mp4", "duration_ms": pre + post, "pre_roll_ms": pre, "post_roll_ms": post}}
 
 
-def photo_json(ts):
+def photo_json(ts, cls='pothole'):
     return {"schema_version": 2, "kind": "detection", "session_id": "s1", "device_id": DEV, "timestamp_ms": ts,
-            "lat": 30.63, "lon": 76.72, "classes": ["pothole"], "confidences": [0.6],
-            "boxes": [{"class": "pothole", "confidence": 0.6, "x": 0.4, "y": 0.6, "w": 0.1, "h": 0.1}]}
+            "lat": 30.63, "lon": 76.72, "classes": [cls], "confidences": [0.6],
+            "boxes": [{"class": cls, "confidence": 0.6, "x": 0.4, "y": 0.6, "w": 0.1, "h": 0.1}]}
 
 
 def keys(folder, stem):
@@ -49,7 +48,7 @@ def keys(folder, stem):
 
 
 class FakeProcessor(PatrolProcessor):
-    """PatrolProcessor with S3, DynamoDB, models and geocoding replaced by in-memory stand-ins."""
+    """PatrolProcessor with S3, DynamoDB, models and geocoding replaced by in-memory stand-ins (no media files)."""
 
     def __init__(self, sidecars):
         self.sidecars = sidecars
@@ -79,58 +78,63 @@ class FakeProcessor(PatrolProcessor):
     def _update_hex_tables(self, ev, *args):
         self.hex_updates.append(ev.stem)
 
-    def process(self, evs, cps):
-        day = self._day_clip_state(DT, list(self.items.values()), cps)
-        for ev in sorted(evs, key=lambda e: (e.folder != 'clips', e.stem)):
-            self._process_event(ev, None, {}, '/tmp', cps, day)
+    def process(self, todo, listed, cps, tmp):
+        day = self._same_pothole_day(DT, listed, cps, str(tmp))
+        for ev in sorted(todo, key=lambda e: (e.folder != 'clips', e.stem)):
+            self._process_event(ev, None, {}, str(tmp), cps, day)
 
 
 def make(events):
-    sidecars = {ev.json_obj['key']: body for ev, body in events}
-    return FakeProcessor(sidecars), [ev for ev, _ in events]
+    return FakeProcessor({ev.json_obj['key']: body for ev, body in events}), [ev for ev, _ in events]
 
 
-def test_photo_taken_while_the_clip_recorded_is_not_counted_again():
+def test_photo_of_the_same_detection_moment_is_not_counted_again(tmp_path):
     clip, photo = keys('clips', '2026-10-01_19-39-35-179'), keys('detections', '19-39-35-073')
     p, evs = make([(clip, clip_json()), (photo, photo_json(T - 106))])
-    p.process(evs, {})
+    p.process(evs, evs, {}, tmp_path)
     assert p.hex_updates == [clip.stem]
-    assert p.items[photo.stem]['in_clip'] == clip.stem
+    assert p.items[photo.stem]['same_pothole_as'] == photo.stem or p.items[clip.stem]['same_pothole_as'] == photo.stem
     assert p.reports[photo.stem]['counted_with'] == clip.stem and not p.reports[photo.stem].get('aggregated')
-    assert (p.items[clip.stem]['clip_start_ms'], p.items[clip.stem]['clip_end_ms']) == (T - 4500, T + 1500)
 
 
-def test_photo_after_the_clip_ended_is_its_own_pothole():
-    clip, photo = keys('clips', '2026-10-01_19-39-35-179'), keys('detections', '19-39-40-179')
-    p, evs = make([(clip, clip_json()), (photo, photo_json(T + 5000))])
-    p.process(evs, {})
+def test_photo_in_the_clip_pre_roll_but_seconds_before_its_trigger_is_another_pothole(tmp_path):
+    # The clip recorded 7.4 s before its trigger; a photo 3.9 s before the trigger shows road ~40 m back
+    clip, photo = keys('clips', '2026-10-01_19-39-35-179'), keys('detections', '19-39-31-279')
+    p, evs = make([(clip, clip_json()), (photo, photo_json(T - 3900))])
+    p.process(evs, evs, {}, tmp_path)
     assert p.hex_updates == [clip.stem, photo.stem]
-    assert 'in_clip' not in p.items[photo.stem] or p.items[photo.stem]['in_clip'] is None
+    assert p.items[photo.stem]['same_pothole_as'] is None and p.items[clip.stem]['same_pothole_as'] is None
 
 
-def test_clip_arriving_after_its_photo_was_counted_is_not_counted_again():
+def test_different_class_at_the_same_moment_is_its_own_find(tmp_path):
+    clip, photo = keys('clips', '2026-10-01_19-39-35-179'), keys('detections', '19-39-35-073')
+    p, evs = make([(clip, clip_json()), (photo, photo_json(T - 106, 'manhole'))])
+    p.process(evs, evs, {}, tmp_path)
+    assert p.items[photo.stem]['same_pothole_as'] is None
+
+
+def test_clip_arriving_after_its_photo_was_counted_is_not_counted_again(tmp_path):
     clip, photo = keys('clips', '2026-10-01_19-39-35-179'), keys('detections', '19-39-35-073')
     p, _ = make([(clip, clip_json()), (photo, photo_json(T - 106))])
     cps = {}
-    p.process([photo], cps)                     # first run: only the photo had been uploaded
+    p.process([photo], [photo], cps, tmp_path)          # first run: only the photo had been uploaded
     cps[photo.checkpoint_key] = {'aggregated': True}
-    p.process([clip], cps)                      # next run: the clip arrives
+    p.process([clip], [clip, photo], cps, tmp_path)     # next run: the clip arrives
     assert p.hex_updates == [photo.stem]
     assert p.reports[clip.stem]['counted_with'] == photo.stem
 
 
-def test_day_counts_list_a_clip_and_its_photos_once():
+def test_day_counts_list_each_pothole_once():
     events = [
         {'kind': 'clip', 'stem': 'c', 'phone_classes': ['pothole']},
-        {'kind': 'detection', 'stem': 'p1', 'phone_classes': ['pothole'], 'in_clip': 'c'},
-        {'kind': 'detection', 'stem': 'p2', 'phone_classes': ['manhole'], 'in_clip': 'c'},
-        {'kind': 'detection', 'stem': 'p3', 'phone_classes': ['pothole']},
+        {'kind': 'detection', 'stem': 'p1', 'phone_classes': ['pothole'], 'same_pothole_as': 'c'},
+        {'kind': 'detection', 'stem': 'p2', 'phone_classes': ['pothole']},
+        {'kind': 'detection', 'stem': 'p3', 'phone_classes': ['pothole'], 'same_pothole_as': 'p2'},
+        {'kind': 'detection', 'stem': 'p4', 'phone_classes': ['manhole']},
     ]
-    assert _unique_counts(events) == {'unique_events': 2, 'detections_in_clips': 2,
+    assert _unique_counts(events) == {'unique_events': 3, 'repeat_detections': 2,
                                       'by_phone_class_unique': {'pothole': 2, 'manhole': 1}}
 
 
-def test_old_rows_without_rolls_still_cover_the_photo_of_the_same_hit():
-    start, end = clip_span(T, [{'t_ms': 0}], {'duration_ms': 966})
-    assert covering_clip(T - 106, [(start, end, 'c')]) == 'c'
-    assert covering_clip(T + 4000, [(start, end, 'c')]) is None
+def test_both_pipelines_use_the_same_rule():
+    assert (ROOT / 'patrol' / 'samepothole.py').read_bytes() == (ROOT / 'src' / 'processing' / 'same_pothole.py').read_bytes()

@@ -12,6 +12,7 @@ never by "today": a phone can upload a three-week-old day at any time.
 
 import logging
 import os
+import shutil
 import socket
 import tempfile
 from collections import Counter, defaultdict
@@ -22,7 +23,7 @@ import h3
 
 from . import PIPELINE_VERSION
 from . import issues as I
-from .clipspan import unique_counts
+from .samepothole import detection, groups, unique_counts
 from .csvday import PartRef, process_csv_day
 from .issues import ERROR, Issue
 from .keys import CLIP, CSV, CSV_PREFIX, PATROL_PREFIX, csv_day_prefix, media_key, parse_key
@@ -53,7 +54,7 @@ DAY_EVENT_ATTRS = (
     "events_total", "events_clip", "events_detection", "by_source", "clips_by_class", "detections_by_class",
     "by_category", "events_by_hour", "first_event_ms", "last_event_ms", "events_with_issues",
     "media_missing", "sensor_triggers", "sensor_triggers_corroborated", "events_last_upload_ms",
-    "app_version_latest", "events_updated_at_ms", "unique_events", "detections_in_clips", "unique_by_class",
+    "app_version_latest", "events_updated_at_ms", "unique_events", "repeat_detections", "unique_by_class",
 )
 DEVICE_ATTRS = (
     "first_dt", "last_dt", "days_active", "events_total", "csv_rows_total", "distance_km_total",
@@ -425,9 +426,35 @@ class Pipeline:
             "events_last_upload_ms": max((e["uploaded_at_ms"] for e in events), default=None),
             "app_version_latest": max(versions, key=lambda e: e["timestamp_ms"])["app_version"] if versions else None,
             "events_updated_at_ms": self.clock(),
-            **unique_counts(events),
+            **self._same_pothole_counts(events),
         }
         self.store.update_device_day(device, dt, attrs, DAY_EVENT_ATTRS)
+
+    def _same_pothole_counts(self, events: list) -> dict:
+        """Counts where one pothole saved as several clips / photos counts once (see samepothole.py)."""
+        tmp = tempfile.mkdtemp(dir=self.cfg.tmp_dir)
+        try:
+            dets = [detection(e["sk"], "clip" if e["kind"] == CLIP else "photo", e["timestamp_ms"], e.get("classes") or [],
+                              e.get("boxes") or [], e.get("triggers") or [], e.get("clip"), media=self._media_file(e, tmp))
+                    for e in events]
+            return unique_counts(dets, groups(dets))
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def _media_file(self, event: dict, tmp: str) -> Callable[[], Optional[str]]:
+        """Downloads the event's clip / photo only if the same-pothole check needs to look at it."""
+        def fetch():
+            key = event.get("s3_media_key")
+            if not key or event.get("media_status") != "ok":
+                return None
+            local = os.path.join(tmp, f"{len(os.listdir(tmp))}{os.path.splitext(key)[1]}")
+            try:
+                self.s3.download_file(self.cfg.bucket, key, local)
+                return local
+            except Exception as e:  # a missing image only means no visual match
+                log.warning("same-pothole check could not read %s: %s", key, e)
+                return None
+        return fetch
 
     def _rollup_device(self, device: str) -> None:
         days = self.store.device_days(device)

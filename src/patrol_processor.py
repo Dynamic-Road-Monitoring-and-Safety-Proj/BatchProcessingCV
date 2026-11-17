@@ -37,7 +37,7 @@ if _project_root not in sys.path:
 from src.data.patrol_keys import group_objects, PatrolEventKeys, CsvDayKeys
 from src.processing import sensor_day as sd
 from src.processing import patrol_media as pm
-from src.processing.clip_span import clip_span, covering_clip, SLACK_MS
+from src.processing.same_pothole import detection, groups
 from src.processing.patrol_sidecar import parse_sidecar, SidecarError
 from src.processing.city_location_utils import CityLocationUtils
 from src.processing.road_scores import damage_class, SEVERITY_MODERATE, SEVERITY_SEVERE
@@ -54,15 +54,12 @@ def _iso(dt_obj: datetime) -> str:
 
 
 def _unique_counts(events: List[Dict[str, Any]]) -> Dict[str, Any]:
-    """Each clip together with the photos taken while it recorded is one pothole/manhole, not several."""
-    clips = {e['stem']: set(e.get('phone_classes') or []) for e in events if e.get('kind') == 'clip'}
-    in_clip = [e for e in events if e.get('kind') == 'detection' and e.get('in_clip') in clips]
-    for e in in_clip:
-        clips[e['in_clip']] |= set(e.get('phone_classes') or [])
-    alone = [set(e.get('phone_classes') or []) for e in events
-             if e.get('kind') == 'detection' and e.get('in_clip') not in clips]
-    by_class = Counter(c for classes in [*clips.values(), *alone] for c in classes)
-    return {'unique_events': len(clips) + len(alone), 'detections_in_clips': len(in_clip),
+    """One pothole saved as several clips / photos (same_pothole_as) counts once per class."""
+    found: Dict[str, set] = {}
+    for e in events:
+        found.setdefault(e.get('same_pothole_as') or e['stem'], set()).update(e.get('phone_classes') or [])
+    by_class = Counter(c for classes in found.values() for c in classes)
+    return {'unique_events': len(found), 'repeat_detections': len(events) - len(found),
             'by_phone_class_unique': dict(by_class)}
 
 
@@ -195,14 +192,13 @@ class PatrolProcessor:
                 self.stats['csv_errors'] += 1
                 df = None
 
-        # Clips first: their rotation hints tell how the phone was held for the photos,
-        # and their spans tell which photos show the same pothole as a clip.
+        # Clips first: their rotation hints tell how the phone was held for the photos.
         session_hints: Dict[str, int] = {}
         stored = self.db.query_partition(self.t_events, 'device_day', f"{device}#{dt}")
         for item in stored:
             if item.get('session_id') and item.get('rotation_hint_deg') is not None:
                 session_hints[item['session_id']] = int(item['rotation_hint_deg'])
-        day = self._day_clip_state(dt, stored, cps)
+        day = self._same_pothole_day(dt, day_events, cps, work)
         for ev in sorted(todo, key=lambda e: (e.folder != 'clips', e.stem)):
             try:
                 self._process_event(ev, df, session_hints, work, cps, day)
@@ -226,21 +222,48 @@ class PatrolProcessor:
                 report_data={'kind': 'sensor_day', 'signature': csv_day.signature(), 'video_key': f"csv#{dt}"})
             cps[f"csv#{dt}"] = {'signature': csv_day.signature()}
 
-    @staticmethod
-    def _day_clip_state(dt: str, stored: List[Dict[str, Any]], cps: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
-        """Spans of the day's clips already stored, and times of the photos already counted in the hex tables."""
-        spans: Dict[str, Tuple[int, int]] = {}
-        counted_photos: Dict[str, int] = {}
-        for item in stored:
-            ts = int(item['timestamp_ms'])
-            if item.get('kind') == 'clip':
-                if item.get('clip_start_ms') is not None and item.get('clip_end_ms') is not None:
-                    spans[item['stem']] = (int(item['clip_start_ms']), int(item['clip_end_ms']))
-                else:   # stored before spans were recorded: only the length is known
-                    spans[item['stem']] = clip_span(ts, item.get('triggers'), {'duration_ms': item.get('duration_ms')})
-            elif (cps.get(f"patrol#{dt}#detection#{item['stem']}") or {}).get('aggregated'):
-                counted_photos[item['stem']] = ts
-        return {'clip_spans': spans, 'counted_photos': counted_photos}
+    def _same_pothole_day(self, dt: str, day_events: List[PatrolEventKeys], cps: Dict[str, Dict[str, Any]],
+                          work: str) -> Dict[str, Any]:
+        """
+        Which of the day's clips and photos show the same pothole (src/processing/same_pothole.py),
+        and which of those groups already reached the hex tables in an earlier run.
+        """
+        same_dir = os.path.join(work, 'same_pothole')
+        os.makedirs(same_dir, exist_ok=True)
+        dets, counted = [], {}
+        for ev in day_events:
+            if ev.json_obj is None:
+                continue
+            try:
+                raw = self.s3.s3_client.get_object(Bucket=self.s3.bucket_name, Key=ev.json_obj['key'])['Body'].read()
+                event = parse_sidecar(raw, ev.dt, ev.device_id, ev.folder)
+            except Exception:
+                continue   # rejected sidecars are reported when the event itself is processed
+            dets.append(detection(ev.stem, 'clip' if ev.folder == 'clips' else 'photo', event['timestamp_ms'],
+                                  event['phone_classes'], event['phone_boxes'],
+                                  [t for t in event['triggers'] if t.get('source') == 'cv'], event['clip'],
+                                  media=self._media_file(ev, same_dir)))
+        group_of = groups(dets)
+        for d in dets:
+            folder = 'clip' if d.kind == 'clip' else 'detection'
+            if (cps.get(f"patrol#{dt}#{folder}#{d.id}") or {}).get('aggregated'):
+                counted.setdefault(group_of[d.id], d.id)
+        return {'group_of': group_of, 'counted': counted}
+
+    def _media_file(self, ev: PatrolEventKeys, folder: str):
+        """Downloads a clip / photo only if the same-pothole check needs to look at it."""
+        def fetch():
+            if ev.media_obj is None:
+                return None
+            local = os.path.join(folder, ev.media_obj['name'])
+            try:
+                if not os.path.exists(local):
+                    self.s3.download_file(ev.media_obj['key'], local)
+                return local if os.path.exists(local) else None
+            except Exception as e:
+                logger.warning(f"Same-pothole check could not read {ev.media_obj['key']}: {e}")
+                return None
+        return fetch
 
     # ------------------------------------------------------------------
     # One event (clip or detection photo)
@@ -261,18 +284,11 @@ class PatrolProcessor:
         if ev.folder == 'clips' and event['clip'].get('rotation_hint_deg') is not None:
             session_hints[event['session_id']] = int(event['clip']['rotation_hint_deg'])
 
-        # --- Same pothole as a clip? -------------------------------------------------------
-        # A photo taken while a clip was recording belongs to that clip; whichever of them was
-        # counted first stands for the pothole, so it reaches the hex tables only once.
-        day = day if day is not None else {'clip_spans': {}, 'counted_photos': {}}
-        span, in_clip, counted_photo = None, None, None
-        if ev.folder == 'clips':
-            span = clip_span(event['timestamp_ms'], event['triggers'], event['clip'])
-            day['clip_spans'][ev.stem] = span
-            counted_photo = next((stem for stem, t in sorted(day['counted_photos'].items())
-                                  if span[0] - SLACK_MS <= t <= span[1] + SLACK_MS), None)
-        else:
-            in_clip = covering_clip(event['timestamp_ms'], [(s, e, stem) for stem, (s, e) in day['clip_spans'].items()])
+        # --- Same pothole as another clip / photo of the day? ------------------------------
+        # One pothole can arrive as several clips and photos; the first of them to reach the
+        # hex tables stands for it, so it is counted there only once.
+        day = day if day is not None else {'group_of': {}, 'counted': {}}
+        group = day['group_of'].get(ev.stem, ev.stem)
 
         upload_delay_h = (ev.json_obj['last_modified'].timestamp() * 1000 - event['timestamp_ms']) / 3.6e6
 
@@ -405,9 +421,7 @@ class PatrolProcessor:
             'json_uri': self.s3.get_s3_uri(ev.json_obj['key']),
             'rotation_hint_deg': event['clip'].get('rotation_hint_deg') if event['clip'] else None,
             'duration_ms': event['clip'].get('duration_ms') if event['clip'] else None,
-            'clip_start_ms': span[0] if span else None,
-            'clip_end_ms': span[1] if span else None,
-            'in_clip': in_clip,
+            'same_pothole_as': group if group != ev.stem else None,
             'upload_delay_hours': round(upload_delay_h, 2),
             'processed_at': datetime.utcnow().isoformat(),
         }
@@ -422,16 +436,16 @@ class PatrolProcessor:
             not prev.get('aggregated') or prev_city != (city or self.cfg.default_city))
         report: Dict[str, Any] = {'kind': f"patrol_{event['kind']}", 'media_status': media_status,
                                   'event_type': event_type, 'confidence_level': confidence_level}
-        if in_clip or counted_photo:
-            aggregate = False   # this pothole is already in the hex tables through its clip / photo
-            report['counted_with'] = in_clip or counted_photo
+        counted_with = day['counted'].get(group)
+        if counted_with and counted_with != ev.stem:
+            aggregate = False   # this pothole is already in the hex tables through another clip / photo
+            report['counted_with'] = counted_with
             self.stats['same_pothole_not_recounted'] += 1
         if aggregate and (ev.folder == 'clips' or event_type == 'pothole'):
             self._update_hex_tables(ev, event, cv, window, lat, lon, city, state, hex_damage, display_uri, severity)
             report['aggregated'] = True
             report['aggregated_city'] = city or self.cfg.default_city
-            if ev.folder != 'clips':
-                day['counted_photos'][ev.stem] = event['timestamp_ms']
+            day['counted'].setdefault(group, ev.stem)
         elif prev.get('aggregated'):
             report['aggregated'] = True
             report['aggregated_city'] = prev_city

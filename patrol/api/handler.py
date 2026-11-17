@@ -47,11 +47,11 @@ _DAY_FIELDS = (
     "sensor_triggers", "sensor_triggers_corroborated", "first_event_ms", "last_event_ms", "events_last_upload_ms",
     "app_version_latest", "csv_parts", "csv_rows", "csv_rows_time_fallback", "csv_first_ms", "csv_last_ms",
     "csv_gaps", "csv_last_upload_ms", "pothole_flag_rows", "gps_coverage_pct", "distance_km", "active_minutes",
-    "active_hours", "battery_temp_max_c", "unique_events", "detections_in_clips", "unique_by_class",
+    "active_hours", "battery_temp_max_c", "unique_events", "repeat_detections", "unique_by_class",
 )
 _SUMMED = ("events_total", "events_clip", "events_detection", "events_with_issues", "media_missing", "sensor_triggers",
            "sensor_triggers_corroborated", "csv_rows", "pothole_flag_rows", "distance_km", "active_minutes",
-           "unique_events", "detections_in_clips")
+           "unique_events", "repeat_detections")
 _MERGED = ("by_source", "clips_by_class", "detections_by_class", "by_category", "events_by_hour", "unique_by_class")
 
 
