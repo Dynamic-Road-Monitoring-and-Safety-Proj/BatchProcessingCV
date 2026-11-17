@@ -22,6 +22,7 @@ import h3
 
 from . import PIPELINE_VERSION
 from . import issues as I
+from .clipspan import unique_counts
 from .csvday import PartRef, process_csv_day
 from .issues import ERROR, Issue
 from .keys import CLIP, CSV, CSV_PREFIX, PATROL_PREFIX, csv_day_prefix, media_key, parse_key
@@ -52,7 +53,7 @@ DAY_EVENT_ATTRS = (
     "events_total", "events_clip", "events_detection", "by_source", "clips_by_class", "detections_by_class",
     "by_category", "events_by_hour", "first_event_ms", "last_event_ms", "events_with_issues",
     "media_missing", "sensor_triggers", "sensor_triggers_corroborated", "events_last_upload_ms",
-    "app_version_latest", "events_updated_at_ms",
+    "app_version_latest", "events_updated_at_ms", "unique_events", "detections_in_clips", "unique_by_class",
 )
 DEVICE_ATTRS = (
     "first_dt", "last_dt", "days_active", "events_total", "csv_rows_total", "distance_km_total",
@@ -424,6 +425,7 @@ class Pipeline:
             "events_last_upload_ms": max((e["uploaded_at_ms"] for e in events), default=None),
             "app_version_latest": max(versions, key=lambda e: e["timestamp_ms"])["app_version"] if versions else None,
             "events_updated_at_ms": self.clock(),
+            **unique_counts(events),
         }
         self.store.update_device_day(device, dt, attrs, DAY_EVENT_ATTRS)
 
